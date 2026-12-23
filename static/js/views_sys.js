@@ -29,7 +29,7 @@ const tgTest = () => go('tg_test', { token: val('tgt'), chat: val('tgc') }, { re
 
 const GUIDE = [
 ['1. Bắt đầu nhanh', `<ol>
-<li>Mở trình duyệt, vào địa chỉ IP của router (mặc định <b>http://192.168.1.1</b>; nếu cổng 80 bị LuCI chiếm thì thêm <b>:8080</b> hoặc <b>:8888</b>).</li>
+<li>Mở trình duyệt, vào địa chỉ IP của router (mặc định <b>http://192.168.5.1</b>; nếu cổng 80 bị dịch vụ khác chiếm thì thêm <b>:8080</b> hoặc <b>:8888</b>).</li>
 <li><b>Lần đầu:</b> nhập Tên đăng nhập, Số điện thoại/Zalo và Mật khẩu (tối thiểu 6 ký tự) rồi bấm "Gửi đăng ký". Admin duyệt bản quyền xong thì ô đăng nhập tự hiện ra (màn hình tự kiểm tra lại mỗi 30 giây).</li>
 <li><b>Router mới chưa có Internet?</b> Ở màn hình đăng ký bấm <b>📶 Kết nối Wi-Fi để có mạng</b> → Quét Wi-Fi → chọn mạng → nhập mật khẩu → Kết nối. Có Internet rồi thì đăng ký bình thường. Mục này chỉ hiện khi router chưa đăng ký; sau khi đăng nhập, kết nối nằm ở <b>Wi-Fi → Thu sóng Wi-Fi làm WAN ảo</b> (có nút Sửa / Tắt / Xóa).</li>
 <li>Đăng nhập xong, trình <b>Cài đặt ban đầu</b> tự quét các gói OpenWrt còn thiếu (xray, iptables, conntrack, ipset, TPROXY...). Chọn mục thiếu rồi bấm "Cài". Cần Internet qua WAN cáp. Gói "Bắt buộc" nên cài đủ.</li>
@@ -189,7 +189,7 @@ function vSys() {
     <div class="card"><h2>Đo tốc độ Internet</h2><p class="hint" style="margin-top:0">Tải thử khoảng 25 MB từ Cloudflare. Chọn proxy để đo tốc độ đi qua proxy đó.</p><div class="row"><select id="stp"><option value="">Trực tiếp (WAN của router)</option>${S.data.proxies.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="btn n" onclick="speedTest()">Đo tốc độ</button></div><pre id="st-out" hidden></pre></div>
     <div class="card"><h2>Thông báo Telegram</h2><p class="hint" style="margin-top:0">Gửi tin khi có thiết bị mới, proxy chết / tự xoay, đổi đường ra Internet. Tạo bot bằng @BotFather để lấy Token, lấy Chat ID từ @userinfobot. Nếu không vào được Telegram trực tiếp, router tự đi qua proxy.</p><label class="chk"><input type="checkbox" id="tgon" ${S.data.settings.tg_on ? 'checked' : ''}>Bật thông báo</label><div class="grid g2"><div><label>Bot Token</label><input id="tgt" type="password" value="${esc(S.data.settings.tg_token || '')}" placeholder="123456789:AA..."></div><div><label>Chat ID</label><input id="tgc" value="${esc(S.data.settings.tg_chat || '')}" placeholder="123456789"></div></div><div class="row" style="margin-top:12px"><button class="btn n" onclick="tgSave()">Lưu</button><button class="btn g n" onclick="tgTest()">Gửi tin thử</button></div></div>
     <div class="card"><h2>Điều khiển</h2><div class="row"><button class="btn g n" onclick="go('restart_proxy',{},{ask:'Khởi động lại Proxy Engine?'})">Restart Proxy</button><button class="btn g n" onclick="go('restart_net',{},{ask:'Khởi động lại mạng?'})">Restart Network</button><button class="btn a n" onclick="go('reboot',{},{ask:'Khởi động lại router?'})">Reboot</button></div></div>
-    <div class="card"><h2>Reset hệ thống</h2><p class="hint" style="margin-top:0">Cả hai đều cần nhập mật khẩu đăng nhập để xác nhận và sẽ khởi động lại router.</p><div class="row"><button class="btn r n" onclick="sysReset('fresh')">Reset như mới cài Khanh Router</button><button class="btn r n" onclick="sysReset('openwrt')">Reset về OpenWrt mặc định</button></div></div>
+    <div class="card"><h2>Reset hệ thống</h2><p class="hint" style="margin-top:0">Cần nhập mật khẩu đăng nhập để xác nhận và sẽ khởi động lại router về trạng thái mới cài Khanh Router OS.</p><div class="row"><button class="btn r n" onclick="sysReset('fresh')">Reset như mới cài Khanh Router</button></div></div>
   </div>
   <div class="card"><h2>Công cụ chẩn đoán</h2><div class="row"><input id="tt" placeholder="google.com hoặc IP"><button class="btn n" onclick="tool('ping')">Ping</button><button class="btn g n" onclick="tool('trace')">Traceroute</button><button class="btn g n" onclick="tool('dns')">NSLookup</button></div><pre id="to" ${out.tool ? '' : 'hidden'}>${esc(out.tool)}</pre></div>
   <div class="card"><h2>Nhật ký hệ thống <span class="row"><button class="btn s g n" onclick="logs('sys')">Log hệ thống</button><button class="btn s g n" onclick="logs('xray')">Log Xray</button></span></h2><pre id="lo" ${out.log ? '' : 'hidden'}>${esc(out.log)}</pre></div>`;
@@ -342,14 +342,11 @@ setInterval(poll, 2000);
 setInterval(pollTraffic, 3000);
 
 function sysReset(mode) {
-  const fresh = mode === 'fresh';
-  modal(`<h2>${fresh ? 'Reset như mới cài Khanh Router' : 'Reset về OpenWrt mặc định'}</h2>
-    <p class="hint" style="margin-top:0">${fresh
-      ? 'Xóa tài khoản, proxy, quy tắc, thiết lập và Tailscale của Khanh Router; khôi phục cấu hình mạng/Wi-Fi về lúc mới cài' + (S && S.snap === false ? ' (router này chưa có bản chụp cấu hình gốc nên chỉ xóa dữ liệu Khanh Router)' : '') + '. Các gói đã cài được giữ lại. Bạn sẽ phải đăng ký lại tài khoản.'
-      : 'Xóa TOÀN BỘ cấu hình và gói đã cài (gồm cả Khanh Router), đưa router về OpenWrt gốc rồi khởi động lại. Muốn dùng lại phải chạy lại install.sh.'}</p>
+  modal(`<h2>Reset như mới cài Khanh Router</h2>
+    <p class="hint" style="margin-top:0">Xóa tài khoản, proxy, quy tắc, thiết lập và Tailscale của Khanh Router; khôi phục cấu hình mạng/Wi-Fi về lúc mới cài${S && S.snap === false ? ' (router này chưa có bản chụp cấu hình gốc nên chỉ xóa dữ liệu Khanh Router)' : ''}. Các gói đã cài được giữ lại. Bạn sẽ phải đăng ký lại tài khoản.</p>
     <label>Nhập mật khẩu đăng nhập để xác nhận</label>
-    <input type="password" id="rs_pw" autocomplete="current-password" onkeydown="if(event.key==='Enter')sysResetGo('${mode}')">
-    <div class="row" style="margin-top:12px"><button class="btn r n" onclick="sysResetGo('${mode}')">Xác nhận reset</button><button class="btn g n" onclick="closeModal()">Hủy</button></div>`);
+    <input type="password" id="rs_pw" autocomplete="current-password" onkeydown="if(event.key==='Enter')sysResetGo('fresh')">
+    <div class="row" style="margin-top:12px"><button class="btn r n" onclick="sysResetGo('fresh')">Xác nhận reset</button><button class="btn g n" onclick="closeModal()">Hủy</button></div>`);
   setTimeout(() => { const i = $('#rs_pw'); if (i) i.focus(); }, 60);
 }
 async function sysResetGo(mode) {

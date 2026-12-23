@@ -390,9 +390,9 @@ def _reset_job(mode, ip):
 
 
 def act_sys_reset(d):
-    mode = str(d.get('mode', ''))
-    if mode not in ('openwrt', 'fresh'):
-        return bad("Chế độ reset không hợp lệ")
+    mode = str(d.get('mode', 'fresh'))
+    if mode != 'fresh':
+        return bad("Chỉ hỗ trợ chế độ reset về trạng thái mới cài Khanh Router OS")
     ip = request.remote_addr or ''
     n, t = RESET_PW_FAILS.get(ip, (0, 0))
     if n >= 5 and time.time() - t < 300:
@@ -408,8 +408,6 @@ def act_sys_reset(d):
     RESET_PW_FAILS.pop(ip, None)
     log(f"RESET HỆ THỐNG [{ip}] chế độ: {mode}")
     threading.Thread(target=_reset_job, args=(mode, ip), daemon=True).start()
-    if mode == 'openwrt':
-        return good("Đang xóa toàn bộ về OpenWrt mặc định rồi khởi động lại. Sau đó cần chạy lại install.sh để cài Khanh Router.")
     note = "" if os.path.exists(FACTORY_SNAP) else " (Chưa có bản chụp cấu hình gốc nên chỉ xóa dữ liệu Khanh Router, cấu hình mạng giữ nguyên.)"
     return good("Đang đưa Khanh Router về trạng thái mới cài rồi khởi động lại." + note)
 

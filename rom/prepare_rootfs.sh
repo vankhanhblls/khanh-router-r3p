@@ -70,8 +70,8 @@ cat << EOF > "$OUT_DIR/etc/banner"
  | . \\|  _  |/ ___ \\| |\\  |  _  | |  _ <| |_| | |_| | | | | |___|  _ <
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_| |_| \\_\\\\___/ \\___/  |_| |_____|_| \\_\\
 
-  KHANH ROUTER OS v${VER:-9.5.10} — Xiaomi Mi Router 3 Pro (R3P)
-  Web UI: http://192.168.1.1  (Standalone Firmware · No LuCI)
+  KHANH ROUTER OS v${VER:-9.5.11} — Xiaomi Mi Router 3 Pro (R3P)
+  Web UI: http://192.168.5.1  (Standalone Firmware · No LuCI)
  -----------------------------------------------------------------------
 EOF
 
@@ -111,7 +111,9 @@ if [ "$(uci -q get wireless.default_radio1)" = "wifi-iface" ]; then
 fi
 uci commit wireless
 
-# Cấu hình Tailscale interface & firewall LAN
+# Cấu hình IP LAN mặc định 192.168.5.1 + Tailscale interface & firewall LAN
+uci set network.lan.ipaddr='192.168.5.1'
+uci set network.lan.netmask='255.255.255.0'
 uci set network.tailscale=interface
 uci set network.tailscale.proto='none'
 uci set network.tailscale.device='tailscale0'
