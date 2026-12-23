@@ -17,10 +17,11 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-VERSION = '9.5.12'
+VERSION = '10.0.0'
 CHANGELOG = (
-    "9.5.12: Sửa lỗi thiếu gói Python3/Flask/Xray/Tailscale/4G trong ROM v9.5.11 và thêm bước kiểm tra cứng "
-    "toàn bộ thành phần bên trong rootfs trước khi xuất file breed-factory.bin cho Xiaomi R3P (IP 192.168.5.1)"
+    "10.0.0: Giao diện Khanh Router OS hoàn toàn mới siêu nhẹ, tối ưu trải nghiệm người dùng, "
+    "loại bỏ toàn bộ mục kỹ thuật thừa, tối ưu độ trễ Proxy/VPN (TCP NoDelay, MSS clamp 4G, "
+    "adaptive GOGC cho R3P 512MB, đo ping thật qua edge) và hoàn thiện ROM độc lập Xiaomi R3P."
 )
 
 from core.config import DATA_DIR  # noqa: E402
@@ -75,7 +76,7 @@ def run_server():
                 break
             time.sleep(2)
         else:
-            log(f"Cổng {port} đang bị chiếm (thường là LuCI/uhttpd), thử cổng khác...")
+            log(f"Cổng {port} đang được sử dụng, chuyển sang cổng dự phòng...")
             continue
         lan = lan_net()[1]
         log(f"Web quản trị chạy tại http://{lan}{'' if port == 80 else ':%d' % port}/")
@@ -83,7 +84,7 @@ def run_server():
             if _waitress_serve:
                 _waitress_serve(app, host='0.0.0.0', port=port, threads=16, channel_timeout=120, cleanup_interval=30)
             else:
-                log("Chưa có python3-waitress -> dùng server dự phòng (nên cài: opkg install python3-waitress)")
+                log("Đang sử dụng máy chủ web dự phòng...")
                 app.run(host='0.0.0.0', port=port, threaded=True, use_reloader=False)
             return
         except Exception as e:

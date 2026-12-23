@@ -213,7 +213,7 @@ def detect_missing_drivers(scan_res, inst_pkgs=None):
         conflicts.append('usb-modeswitch')
         conflict_reasons.append({
             "pkg": "usb-modeswitch",
-            "why": "Card Dell DW5821e (Foxconn T77W968) bị xung đột với usb-modeswitch trên OpenWrt — cần GỠ usb-modeswitch để card nhận đúng cổng MBIM/QMI & AT!",
+            "why": "Card Dell DW5821e xung đột với usb-modeswitch — cần gỡ usb-modeswitch để card nhận đúng cổng 4G!",
         })
 
     if not scan_res.get('usb') and not modems:
@@ -252,7 +252,7 @@ def detect_missing_drivers(scan_res, inst_pkgs=None):
 
         if grp in ('qmi', 'mbim', 'ncm', 'serial') or bool(drvs & {'qmi_wwan', 'cdc_mbim', 'option', 'usb_wwan'}):
             need('kmod-usb-serial-option', "Mở cổng AT (/dev/ttyUSB*) để đọc IMEI, mức sóng chi tiết, SMS và USSD")
-            need('sms-tool', "Công cụ đọc/gửi SMS tiếng Việt & USSD (tự tải từ thư viện eko.one.pl nếu kho gốc chưa có)")
+            need('sms-tool', "Công cụ đọc/gửi SMS tiếng Việt & USSD ổn định")
 
     for w in scan_res.get('wdm', []):
         if w.get('driver') == 'qmi_wwan':
@@ -400,7 +400,7 @@ def _analyze_lte_conn_log(log_text, errors=None, proto='', dev=''):
     if dev and dev.startswith('/dev/') and not os.path.exists(dev):
         return True, f"Không tìm thấy thiết bị {dev} trên hệ thống (card chưa nhận driver hoặc đổi cổng). Hãy bấm 'Quét lại Card 4G'."
     if '3 - pin2' in comb or ('pin2' in comb and 'pin required' in comb):
-        return True, "Lỗi PIN2 kinh điển của Dell DW5821e (`required pin: 3 - pin2`) trên mbim.sh — bấm '🔧 Sửa lỗi 4G & SMS' để vá tự động!"
+        return True, "Lỗi PIN2 của Card Dell DW5821e — bấm 'Sửa lỗi 4G & SMS' để tự khắc phục!"
     if 'pin required' in comb or 'pin_failed' in comb or 'unable to verify pin' in comb:
         return True, "SIM đang yêu cầu mã PIN (PIN1) hoặc sai mã PIN — nhập đúng mã PIN trong tab 'Cấu hình & AT'."
     if 'sim not inserted' in comb or 'no_sim' in comb or 'sim_not_inserted' in comb or 'subscriberid' in comb and 'not ready' in comb:
@@ -420,7 +420,7 @@ def _analyze_lte_conn_log(log_text, errors=None, proto='', dev=''):
     if 'timeout' in comb or 'timed out' in comb:
         return True, "Quá thời gian chờ Card 4G phản hồi (timeout) — cổng /dev/cdc-wdm0 có thể đang kẹt, hãy thử 'Khởi động lại Card 4G'."
     if errors:
-        return True, f"OpenWrt báo lỗi kết nối 4G: {', '.join(str(x) for x in errors)}"
+        return True, f"Hệ thống báo lỗi kết nối 4G: {', '.join(str(x) for x in errors)}"
     return False, ""
 
 

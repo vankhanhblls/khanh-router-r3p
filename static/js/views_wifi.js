@@ -145,7 +145,7 @@ async function scanWifiWan() {
     if (!WSCAN.length) { res.innerHTML = '<span class="mute">Không tìm thấy Wi-Fi nào.</span>'; return; }
     res.innerHTML = '<div class="grid g2">' + WSCAN.map((ap, i) => `<div class="item px" style="display:flex; justify-content:space-between; align-items:center">
         <div style="flex:1; min-width:0; margin-right:10px">
-          <b style="display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${ap.enc ? '🔒 ' : ''}${esc(ap.ssid)}</b>
+          <b style="display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ap.enc ? `<span class="ic mute">${ico('lock', 13)}</span>` : ''}${esc(ap.ssid)}</b>
           <span class="mute" style="font-size:12px">Tín hiệu: ${esc(ap.signal)} dBm (${esc(ap.quality)}%)</span>
         </div>
         <button class="btn s g n" onclick="connectWifiWan(${i}, '${b === '5g' ? '5g' : '2g'}')">Nối</button>

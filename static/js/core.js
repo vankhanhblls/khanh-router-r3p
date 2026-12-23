@@ -4,18 +4,26 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 
 const IC = {
-  help: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z',
-  dash: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
-  dev: 'M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z',
-  wifi: 'M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z',
-  vpn: 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z',
-  route: 'M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z',
-  net: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z',
-  lte: 'M17 4h3v16h-3V4zM5 14h3v6H5v-6zm6-5h3v11h-3V9z',
-  sys: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
-  more: 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'
+  dash: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  dev: '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>',
+  wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>',
+  vpn: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  route: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  net: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  lte: '<path d="M4 20h2v-4H4zM9 20h2v-8H9zM14 20h2v-12h-2zM19 20h2V4h-2z"/>',
+  sys: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  sms: '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+  dl: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'
 };
-const ico = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor"><path d="${IC[n]}"/></svg>`;
+const ico = (n, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
 
 let PAGES = [['dash', 'dash', 'Tổng quan'], ['clients', 'dev', 'Thiết bị'], ['wifi', 'wifi', 'Wi-Fi'], ['proxy', 'vpn', 'Proxy & VPN'], ['route', 'route', 'Định tuyến'],
   ['net', 'net', 'Mạng'], ['lte', 'lte', 'Card 4G'], ['sys', 'sys', 'Hệ thống'], ['guide', 'help', 'Hướng dẫn']];
@@ -25,7 +33,7 @@ let S = null, page = localStorage.pg || 'dash', RT = [], H = { cpu: [], ram: [],
 if (!PAGES.some(p => p[0] === page)) page = 'dash';
 
 
-function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.th = t; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t == 'light' ? '#eef4f1' : '#080d0c'; if (page == 'dash' && typeof drawAll === 'function') drawAll(); }
+function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.th = t; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t == 'light' ? '#f4f6f8' : '#0c0f13'; if (page == 'dash' && typeof drawAll === 'function') drawAll(); }
 function toggleTheme() { setTheme(document.documentElement.dataset.theme == 'light' ? 'dark' : 'light'); }
 setTheme(localStorage.th || 'dark');
 
@@ -263,15 +271,11 @@ function updLtePills(ld) {
   if (ld.sms_unread > 0 || ld.sms_total > 0 || ld.present) {
     sp.style.display = 'inline-flex';
     if (ld.sms_unread > 0) {
-      sp.className = 'pill up';
-      sp.style.borderColor = '#ffb54788';
-      sp.style.color = 'var(--amb)';
-      sp.textContent = `✉ ${ld.sms_unread} tin mới`;
+      sp.className = 'pill warn';
+      sp.innerHTML = `${ico('sms', 13)} ${ld.sms_unread} tin mới`;
     } else {
       sp.className = 'pill';
-      sp.style.borderColor = '';
-      sp.style.color = '';
-      sp.textContent = ld.sms_total ? `✉ ${ld.sms_total} SMS` : '✉ SMS';
+      sp.innerHTML = ld.sms_total ? `${ico('sms', 13)} ${ld.sms_total} SMS` : `${ico('sms', 13)} SMS`;
     }
   } else {
     sp.style.display = 'none';
@@ -284,8 +288,8 @@ async function load() {
   const s = S.sys, pl = $('#wanpill');
   pl.className = 'pill ' + (s.wan_up ? 'up' : 'dn');
   pl.textContent = s.wan_up ? (s.wan_name == 'wwan' ? 'WAN 4G ' : 'WAN ') + s.wan_ip : 'WAN offline';
-  const xp = $('#xrpill'); xp.className = 'pill xr ' + (S.xray ? 'up' : ''); xp.textContent = 'Xray ' + (S.xray ? 'ON' : 'OFF');
-  const bv = $('#brand-ver'); if (bv && S.ver) bv.textContent = 'OS v' + S.ver + ' · OpenWrt';
+  const xp = $('#xrpill'); xp.className = 'pill xr ' + (S.xray ? 'up' : ''); xp.textContent = 'Proxy ' + (S.xray ? 'ON' : 'OFF');
+  const bv = $('#brand-ver'); if (bv && S.ver) bv.textContent = 'Khanh Router OS v' + S.ver;
   const up = $('#updpill'); if (up) { up.style.display = S.upd_av ? '' : 'none'; up.textContent = 'Có bản mới ' + (S.upd_latest || ''); }
   updLtePills(S.lte_dash);
   if (!dirty) render(); 

@@ -2,10 +2,11 @@ import os
 import re
 import threading
 
-VERSION = '9.5.12'
+VERSION = '10.0.0'
 CHANGELOG = (
-    "9.5.12: Sửa lỗi thiếu gói Python3/Flask/Xray/Tailscale/4G trong ROM v9.5.11 và thêm bước kiểm tra cứng "
-    "toàn bộ thành phần bên trong rootfs trước khi xuất file breed-factory.bin cho Xiaomi R3P (IP 192.168.5.1)"
+    "10.0.0: Giao diện Khanh Router OS hoàn toàn mới siêu nhẹ, tối ưu trải nghiệm người dùng, "
+    "loại bỏ toàn bộ mục kỹ thuật thừa, tối ưu độ trễ Proxy/VPN (TCP NoDelay, MSS clamp 4G, "
+    "adaptive GOGC cho R3P 512MB, đo ping thật qua edge) và hoàn thiện ROM độc lập Xiaomi R3P."
 )
 
 UPDATE_APP_URL = 'https://api.github.com/repos/vankhanhblls/router/contents/app.py'

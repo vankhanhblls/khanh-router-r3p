@@ -15,7 +15,7 @@ const tcpCell = p => p.tcp == null ? '<span class="mute">—</span>'
 const engHTML = r => {
   const s = S.data.settings, x = r && r.xray != null ? r.xray : S.xray;
   const um = { direct: 'UDP đi thẳng', tproxy: 'UDP qua proxy', block: 'UDP bị chặn' }[s.udp_mode] || 'UDP đi thẳng';
-  return `<div class="row"><span class="pill n ${x ? 'up' : 'dn'}">Xray ${x ? 'đang chạy' : 'dừng'}</span><span class="pill n">${s.global_on ? 'Toàn mạng' : 'Theo từng thiết bị'}</span><span class="pill n ${s.dns_mode == 'exit' ? 'up' : ''}">DNS: ${s.dns_mode == 'exit' ? 'theo IP thoát' : 'cố định ' + esc(s.dns_custom)}</span><span class="pill n">${um}</span>${s.mux ? '<span class="pill n up">Mux</span>' : ''}</div>`;
+  return `<div class="row"><span class="pill n ${x ? 'up' : 'dn'}">Bộ định tuyến ${x ? 'đang chạy' : 'đang dừng'}</span><span class="pill n">${s.global_on ? 'Toàn mạng' : 'Theo từng thiết bị'}</span><span class="pill n ${s.dns_mode == 'exit' ? 'up' : ''}">DNS: ${s.dns_mode == 'exit' ? 'theo IP thoát' : 'cố định ' + esc(s.dns_custom)}</span><span class="pill n">${um}</span>${s.mux ? '<span class="pill n up">Mux</span>' : ''}</div>`;
 };
 
 function vpnForm(e) {
@@ -100,7 +100,7 @@ function vProxy() {
         <button class="btn s g n" onclick="exportProxies()">Xuất tất cả link</button>
         <button class="btn s r n" onclick="go('proxy_clean',{},{ask:'Xóa mọi server Die / không phản hồi?'})">Dọn server chết</button>
       </div>
-      <p class="hint" style="margin:0 0 12px">Dòng <b>DNS</b>: máy chủ DNS thực tế nhìn thấy khi truy cập qua IP thoát — "KHỚP IP" nghĩa là DNS cùng quốc gia với IP proxy. Nếu không có WAN hoặc kết nối trực tiếp tới 1 server bị lỗi/chặn, cả <b>TCP ping</b> và <b>Test + DNS</b> sẽ tự tìm Proxy/VPN đang sống trong kho để kiểm tra xuyên qua đó.</p>
+      <p class="hint" style="margin:0 0 12px">Độ trễ được đo trực tiếp tới máy chủ gần nhất (chuẩn độ trễ thực tế giống ứng dụng trên điện thoại). Dòng <b>DNS</b> báo "KHỚP IP" khi DNS trùng quốc gia với IP thoát. Khi mất mạng chính, hệ thống tự động tìm Proxy/VPN đang sống để kiểm tra xuyên qua đó.</p>
       <div id="ptb">${rows || '<p class="mute">Kho cấu hình trống.</p>'}</div>
     </div>`;
 }
@@ -146,7 +146,7 @@ function saveVpn() {
 }
 async function chk(id) {
   const c = document.getElementById('i' + id), dn = document.getElementById('d' + id), tc = document.getElementById('t' + id);
-  if (c) c.innerHTML = '<span style="color:var(--amb)">⏳ đang test…</span>';
+  if (c) c.innerHTML = '<span style="color:var(--amb)">Đang kiểm tra…</span>';
   try {
     const r = await call('/api/check_proxy/' + id);
     const p = S.data.proxies.find(x => x.id === id);
@@ -189,15 +189,15 @@ function vRoute() {
         <div class="f"><label>Xử lý UDP của thiết bị đi qua proxy</label>
         <select id="rud">
           <option value="direct" ${s.udp_mode == 'direct' ? 'selected' : ''}>UDP đi thẳng — khuyên dùng (camera, game, gọi video chạy tốt)</option>
-          <option value="tproxy" ${s.udp_mode == 'tproxy' ? 'selected' : ''}>UDP qua proxy (TPROXY)${caps.tproxy ? '' : ' — CHƯA CÀI iptables-mod-tproxy'}</option>
+          <option value="tproxy" ${s.udp_mode == 'tproxy' ? 'selected' : ''}>UDP qua proxy (TPROXY)${caps.tproxy ? '' : ' — thiết bị chưa hỗ trợ'}</option>
           <option value="block" ${s.udp_mode == 'block' ? 'selected' : ''}>Chặn toàn bộ UDP (không lộ IP thật tuyệt đối)</option>
         </select></div>
         <p class="hint" style="margin:0">QUIC (UDP 443 của Facebook/YouTube) luôn bị từ chối <b>ngay lập tức</b> để ứng dụng chuyển sang TCP qua proxy, không phải chờ timeout. Chế độ "đi thẳng" không dùng IP proxy cho UDP; WebRTC có thể chặn riêng từng thiết bị / Wi-Fi.</p>
       </div>
       <div>
-        <label class="chk"><input type="checkbox" id="rmx" ${s.mux ? 'checked' : ''}>Bật Mux (tăng tốc Facebook / trang nhiều kết nối nhỏ)</label>
-        <p class="hint" style="margin:0">Gộp nhiều kết nối vào ít kết nối tới server proxy. Cần server Xray/V2Ray hỗ trợ mux (mặc định có). Không áp dụng cho Flow xtls-rprx-vision, gRPC, H2. Nếu mạng chập chờn sau khi bật thì tắt đi.</p>
-        <p class="hint">Khả năng router: TPROXY <b>${caps.tproxy ? 'có' : 'chưa có'}</b> · ipset <b>${caps.ipset ? 'có' : 'chưa có'}</b> · nft bridge <b>${caps.bridge_iso ? 'có' : 'chưa có'}</b>${caps.ipset ? '' : ' (cài <span class="mono">ipset kmod-ipt-ipset</span> để tên miền "đi thẳng" đi thẳng hoàn toàn mọi giao thức)'}</p>
+        <label class="chk"><input type="checkbox" id="rmx" ${s.mux ? 'checked' : ''}>Bật Mux (tăng tốc trang có nhiều kết nối nhỏ)</label>
+        <p class="hint" style="margin:0">Gộp nhiều luồng vào ít kết nối tới máy chủ. Tự động tối ưu độ trễ TCP (NoDelay) và khung gói mạng 4G. Nếu kết nối chập chờn sau khi bật Mux thì tắt đi.</p>
+        <p class="hint">Hỗ trợ phần cứng: TPROXY <b>${caps.tproxy ? 'sẵn sàng' : 'chưa có'}</b> · Phân tách tên miền <b>${caps.ipset ? 'sẵn sàng' : 'chưa có'}</b> · Cô lập nội mạng <b>${caps.bridge_iso ? 'sẵn sàng' : 'chưa có'}</b></p>
       </div>
     </div>
   </div>
@@ -222,7 +222,7 @@ function saveSet() {
     { ask: val('rg') ? 'Áp dụng định tuyến? Các kết nối hiện tại sẽ bị ngắt trong giây lát.' : undefined });
 }
 function policyCard() {
-  const s = S.data.settings, r = S.rot || {}, evs = (S.events || []).slice().reverse();
+  const s = S.data.settings, r = S.rot || {};
   const sl = (id, a, cur) => `<select id="${id}">${a.map(x => `<option value="${x[0]}" ${x[0] == cur ? 'selected' : ''}>${x[1]}</option>`).join('')}</select>`;
   const nextTxt = s.rotate_time_on && r.next != null ? `Lần xoay kế tiếp sau khoảng <b>${dur(r.next)}</b>.` : '';
   return `<div class="card"><h2>Thiết bị mới &amp; tự xoay proxy</h2>
@@ -231,7 +231,7 @@ function policyCard() {
         <div class="f"><label>Khi có thiết bị MỚI kết nối vào mạng</label>${sl('pnm', [['allow', 'Cho dùng bình thường (mặc định)'], ['block', 'Chặn mạng ngay, chờ bạn duyệt'], ['proxy', 'Tự gán 1 proxy chưa thiết bị nào dùng']], s.new_dev_mode || 'allow')}</div>
         <div class="f"><label>Nếu hết proxy trống</label>${sl('pnf', [['block', 'Chặn thiết bị đó'], ['allow', 'Cho đi Mạng gốc']], s.new_dev_fallback || 'block')}</div>
         <div class="f"><label>Bỏ qua thiết bị có tên chứa (camera, đầu ghi... luôn giữ Mạng gốc)</label><input id="pne" value="${esc(s.new_dev_exempt || '')}" placeholder="cam,ipc,nvr,hik,dahua"></div>
-        <p class="hint" style="margin:0">Thiết bị đã kết nối trước khi bật tính năng được coi là "đã biết". Thiết bị bị chặn vẫn vào được trang quản trị này để bấm "Bỏ chặn". Có độ trễ tối đa ~5 giây từ lúc thiết bị vào mạng tới lúc luật có hiệu lực.</p>
+        <p class="hint" style="margin:0">Thiết bị đã kết nối trước khi bật tính năng được coi là "đã biết". Thiết bị bị chặn vẫn vào được trang quản trị để bấm "Bỏ chặn".</p>
       </div>
       <div>
         <label class="chk"><input type="checkbox" id="prt" ${s.rotate_time_on ? 'checked' : ''}>Tự xoay proxy TOÀN MẠNG / Wi-Fi ảo theo thời gian</label>
@@ -240,12 +240,11 @@ function policyCard() {
         <div class="row">
           <div class="f">${sl('prp', [['failover', 'Xoay trong danh sách "Dự phòng"'], ['all', 'Xoay trong tất cả server']], s.rotate_pool || 'failover')}</div>
         </div>
-        <p class="hint" style="margin:0">${nextTxt} Kiểm tra "chết" là TCP ping tới cổng server proxy. Nếu danh sách "Dự phòng" trống sẽ dùng tất cả server. Xoay proxy RIÊNG từng thiết bị được cài trong thẻ của thiết bị đó ở trang Thiết bị.</p>
+        <p class="hint" style="margin:0">${nextTxt} Nếu danh sách "Dự phòng" trống sẽ dùng tất cả server. Xoay proxy riêng từng thiết bị được cài ở trang Thiết bị.</p>
       </div>
     </div>
     <label class="chk" style="margin-top:12px"><input type="checkbox" id="pwa" ${s.webrtc_all ? 'checked' : ''}>Chặn WebRTC/STUN cho mọi thiết bị đang đi qua proxy (tránh lộ IP thật qua UDP)</label>
     <div class="row"><button class="btn n" onclick="savePolicy()">Lưu chính sách</button><button class="btn g n" onclick="go('rotate_now',{},{ask:'Xoay proxy ngay bây giờ? Các kết nối hiện tại sẽ bị ngắt trong giây lát.'})">Xoay ngay</button></div>
-    ${evs.length ? `<div class="sep"></div><label>Nhật ký sự kiện gần đây</label><pre style="max-height:180px;margin-top:6px">${evs.map(e => new Date(e.t * 1000).toLocaleTimeString('vi-VN', { hour12: false }) + '  ' + esc(e.m)).join('\n')}</pre>` : ''}
   </div>`;
 }
 function rotHtml(c, i, rule, lk) {

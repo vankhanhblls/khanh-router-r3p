@@ -516,17 +516,35 @@ def _proxy_session_via_relay(target_p, relay_p):
     return ['-x', f'http://127.0.0.1:{port}'], done
 
 
+def _measure_edge_rtt_ms(args):
+    """Đo độ trễ thực (Real Delay giống v2rayNG / Shadowrocket) tới edge gần nhất (generate_204)
+    bằng `time_starttransfer` của curl — loại bỏ thời gian khởi chạy tiến trình trên CPU MIPS và
+    không bị đội ping do máy chủ ip-api.com ở châu Âu/Mỹ!
+    """
+    for u in ('http://cp.cloudflare.com/generate_204', 'http://www.gstatic.com/generate_204'):
+        out = run(['curl', '-s', '-o', '/dev/null', '-m', '5', '-w', '%{http_code} %{time_starttransfer}', *args, u], 8)
+        parts = out.strip().split()
+        if len(parts) >= 2 and parts[0].isdigit() and 200 <= int(parts[0]) < 400:
+            try:
+                sec = float(parts[1].replace(',', '.'))
+                if 0.001 <= sec < 15.0:
+                    return max(1, int(sec * 1000))
+            except Exception:
+                pass
+    return 0
+
+
 def _probe_ip_over_curl_args(args):
-    """Gọi lần lượt các nguồn kiểm tra IP (ip-api -> ipwho -> ipinfo) + EDNS qua `args` của curl."""
+    """Gọi lần lượt các nguồn kiểm tra IP (ip-api -> ipwho -> ipinfo), đo ping thật (generate_204) + EDNS."""
     import secrets
 
     info = {}
-    ping = 0
+    fallback_ping = 0
     dns_ip, dns_geo = '', ''
     for kind, url in IP_CHECK_ENDPOINTS:
         t0 = time.time()
         res = run(['curl', '-s', '-L', '-m', '7', *args, url], 12)
-        ping = int((time.time() - t0) * 1000)
+        fallback_ping = int((time.time() - t0) * 1000)
         try:
             j = json.loads(res)
         except Exception:
@@ -543,7 +561,12 @@ def _probe_ip_over_curl_args(args):
             info = {"ip": j.get('ip', ''), "country": j.get('country', 'N/A')}
             break
 
+    ping = fallback_ping
     if info.get('ip'):
+        # Đo ping thực tới edge Cloudflare/Google giống app điện thoại (hạ sai số +200..400ms do ip-api.com & fork MIPS)
+        edge_ms = _measure_edge_rtt_ms(args)
+        if edge_ms > 0:
+            ping = edge_ms
         try:
             dj = json.loads(
                 run(['curl', '-s', '-m', '6', *args, f"http://{secrets.token_hex(6)}.edns.ip-api.com/json"], 10)

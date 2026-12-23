@@ -16,8 +16,8 @@ function spark(id, series, max, cols) {
   });
 }
 function drawAll() {
-  spark('c-cpu', [H.cpu], 100, ['#3df5a0']); spark('c-ram', [H.ram], 100, ['#6cb6ff']);
-  const m = Math.max(1e4, ...H.rx, ...H.tx); spark('c-net', [H.rx, H.tx], m, ['#3df5a0', '#ffb547']);
+  spark('c-cpu', [H.cpu], 100, ['#10b981']); spark('c-ram', [H.ram], 100, ['#4b96e8']);
+  const m = Math.max(1e4, ...H.rx, ...H.tx); spark('c-net', [H.rx, H.tx], m, ['#10b981', '#e59a24']);
   const r = RT[RT.length - 1];
   if (r && $('#t-cpu')) {
     $('#t-cpu').textContent = r.cpu + '%'; $('#t-ram').textContent = r.ram + '% · ' + r.ram_t;
@@ -52,27 +52,27 @@ function lteDashCardHTML(ld) {
   const qHtml = typeof sigQuality === 'function' ? sigQuality(b) : '';
   const latest = ld.sms_latest;
   const conflictBanner = ld.dw5821e_conflict
-    ? `<div class="note" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-         <span>⚠️ <b>Dell DW5821e</b> bị xung đột với <b>usb-modeswitch</b> nên chưa nhận card.</span>
-         <button class="btn s a n" onclick="lteFixDw5821e()">🔧 Gỡ usb-modeswitch ngay</button>
+    ? `<div class="note err" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+         <span><b>Card 4G DW5821e</b> đang bị xung đột driver nên chưa nhận cổng.</span>
+         <button class="btn s a n" onclick="lteFixDw5821e()">Khắc phục ngay</button>
        </div>` : '';
   const smsPreview = latest
     ? `<div class="item" style="margin:0;cursor:pointer" onclick="openLteSms()">
          <div class="ih" style="justify-content:space-between;margin-bottom:4px">
-           <span>✉ <b>${esc(latest.sender || 'SMS')}</b> ${ld.sms_unread > 0 ? `<span class="tag a">${ld.sms_unread} tin mới</span>` : `<span class="tag">${ld.sms_total} SMS</span>`}</span>
+           <span style="display:inline-flex;align-items:center;gap:6px">${ico('sms', 14)}<b>${esc(latest.sender || 'SMS')}</b> ${ld.sms_unread > 0 ? `<span class="tag a">${ld.sms_unread} tin mới</span>` : `<span class="tag">${ld.sms_total} SMS</span>`}</span>
            <span class="mono mute" style="font-size:11px">${esc(latest.time || '')}</span>
          </div>
          <div class="mute" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(latest.text || '')}</div>
        </div>`
     : `<div class="item" style="margin:0;cursor:pointer" onclick="openLteSms()">
-         <span class="mute">✉ Hộp thư SMS: ${ld.sms_total || 0} tin nhắn (bấm để xem / gửi SMS &amp; USSD)</span>
+         <span class="mute" style="display:inline-flex;align-items:center;gap:6px">${ico('sms', 14)}Hộp thư SMS: ${ld.sms_total || 0} tin nhắn (bấm để xem hoặc gửi tin)</span>
        </div>`;
   return `<div class="card">
-    <h2>Sóng 4G / Card di động &amp; Thông báo SMS
+    <h2>Sóng 4G &amp; Tin nhắn SMS
       <span class="row n" style="gap:6px">
-        <button class="btn s b n" onclick="lteRotateIp()">🔄 Đổi IP 4G</button>
-        <button class="btn s ${ld.sms_unread > 0 ? 'a' : 'g'} n" onclick="openLteSms()">✉ SMS${ld.sms_unread > 0 ? ` (${ld.sms_unread} mới)` : ''}</button>
-        <button class="btn s g n" onclick="setPage('lte')">Chi tiết Card 4G</button>
+        <button class="btn s b n" onclick="lteRotateIp()">${ico('refresh', 13)} Đổi IP 4G</button>
+        <button class="btn s ${ld.sms_unread > 0 ? 'a' : 'g'} n" onclick="openLteSms()">${ico('sms', 13)} SMS${ld.sms_unread > 0 ? ` (${ld.sms_unread})` : ''}</button>
+        <button class="btn s g n" onclick="setPage('lte')">Quản lý 4G</button>
       </span>
     </h2>
     ${conflictBanner}
@@ -96,25 +96,24 @@ function lteDashCardHTML(ld) {
 function vDash() {
   const s = S.sys, r = RT[RT.length - 1] || {}, ld = r.lte_dash || S.lte_dash;
   return `<div class="grid g4" style="margin-bottom:16px">
-    <div class="card stat"><div class="k">${s.wan_name == 'wwan' ? 'WAN IP (4G USB)' : 'WAN IP'}</div><div class="v" style="font-size:19px">${esc(s.wan_ip || '—')}</div><div class="s">${esc(s.wan_name == 'wwan' ? '4G' : s.wan_proto.toUpperCase())} · GW ${esc(s.gateway || '—')}</div></div>
-    <div class="card stat"><div class="k">Độ trễ Internet</div><div class="v" id="s-ping" style="color:${pingCol(r.ping)}">${pingTxt(r.ping)}</div><div class="s">TCP tới 1.1.1.1</div></div>
-    <div class="card stat"><div class="k">Uptime</div><div class="v" id="s-up">${r.uptime ? dur(r.uptime) : '—'}</div><div class="s" id="s-load">load ${(r.load || []).join(' ')}</div></div>
-    <div class="card stat"><div class="k">Nhiệt độ CPU</div><div class="v" id="s-temp">${r.temp != null ? r.temp + '°C' : 'N/A'}</div><div class="s">thermal_zone0</div></div>
-    <div class="card stat"><div class="k">Thiết bị / Kết nối</div><div class="v" id="s-cl">${r.clients ?? S.clients.length} <span class="mute" style="font-size:14px">/ ${r.conns ?? 0}</span></div><div class="s">clients / conntrack</div></div>
+    <div class="card stat"><div class="k">${s.wan_name == 'wwan' ? 'WAN IP (4G)' : 'WAN IP'}</div><div class="v" style="font-size:18px">${esc(s.wan_ip || '—')}</div><div class="s">${esc(s.wan_name == 'wwan' ? '4G' : s.wan_proto.toUpperCase())} · GW ${esc(s.gateway || '—')}</div></div>
+    <div class="card stat"><div class="k">Độ trễ Internet</div><div class="v" id="s-ping" style="color:${pingCol(r.ping)}">${pingTxt(r.ping)}</div><div class="s">Đo trực tiếp</div></div>
+    <div class="card stat"><div class="k">Thời gian hoạt động</div><div class="v" id="s-up">${r.uptime ? dur(r.uptime) : '—'}</div><div class="s" id="s-load">tải ${(r.load || []).join(' ')}</div></div>
+    <div class="card stat"><div class="k">Nhiệt độ</div><div class="v" id="s-temp">${r.temp != null ? r.temp + '°C' : 'N/A'}</div><div class="s">Cảm biến bo mạch</div></div>
+    <div class="card stat"><div class="k">Thiết bị / Phiên</div><div class="v" id="s-cl">${r.clients ?? S.clients.length} <span class="mute" style="font-size:13px">/ ${r.conns ?? 0}</span></div><div class="s">Đang kết nối</div></div>
   </div>
   <div id="s-lte-dash">${lteDashCardHTML(ld)}</div>
   <div class="grid g2" style="margin-bottom:16px">
-    <div class="card"><h2>CPU <b id="t-cpu" style="color:var(--sig)">0%</b></h2><canvas id="c-cpu"></canvas></div>
-    <div class="card"><h2>RAM <b id="t-ram" style="color:var(--blue)">0%</b></h2><canvas id="c-ram"></canvas></div>
+    <div class="card"><h2>CPU <b id="t-cpu" class="mono" style="color:var(--sig)">0%</b></h2><canvas id="c-cpu"></canvas></div>
+    <div class="card"><h2>RAM <b id="t-ram" class="mono" style="color:var(--blue)">0%</b></h2><canvas id="c-ram"></canvas></div>
   </div>
-  <div class="card"><h2>Lưu lượng WAN <span id="t-net" class="mono"></span></h2><canvas id="c-net" style="height:150px"></canvas></div>
+  <div class="card"><h2>Lưu lượng WAN <span id="t-net" class="mono"></span></h2><canvas id="c-net" style="height:140px"></canvas></div>
   <div class="grid g2">
     <div class="card"><h2>Thiết bị dùng nhiều băng thông <button class="btn s g n" onclick="setPage('clients')">Xem tất cả</button></h2><div id="top-dev"></div></div>
-    <div class="card"><h2>Proxy Engine</h2><div id="s-eng">${engHTML(r)}</div>
-      <div class="row" style="margin-top:14px"><button class="btn g s n" onclick="go('restart_proxy',{},{ask:'Khởi động lại Proxy Engine?'})">Restart Proxy</button><button class="btn g s n" onclick="setPage('route')">Định tuyến</button><button class="btn g s n" onclick="setPage('proxy')">Kho proxy</button></div></div>
+    <div class="card"><h2>Bộ định tuyến Proxy / VPN</h2><div id="s-eng">${engHTML(r)}</div>
+      <div class="row" style="margin-top:14px"><button class="btn g s n" onclick="go('restart_proxy',{},{ask:'Khởi động lại bộ định tuyến Proxy?'})">Khởi động lại Proxy</button><button class="btn g s n" onclick="setPage('route')">Định tuyến</button><button class="btn g s n" onclick="setPage('proxy')">Kho proxy</button></div></div>
   </div>
-  <div class="card"><h2>Sự kiện gần đây</h2>${(S.events || []).length ? '<pre style="max-height:200px;margin-top:0">' + (S.events || []).slice().reverse().map(e => new Date(e.t * 1000).toLocaleTimeString('vi-VN', { hour12: false }) + '  ' + esc(e.m)).join('\n') + '</pre>' : '<span class="mute">Chưa có sự kiện (thiết bị mới, xoay proxy, đổi đường ra Internet...).</span>'}</div>
-  <div class="card"><h2>Thông tin hệ thống</h2><div class="tbl"><table class="mono"><tr><td class="mute">Thiết bị</td><td>${esc(s.model || '—')}</td></tr><tr><td class="mute">Firmware</td><td>${esc(s.release)}</td></tr><tr><td class="mute">Đường ra Internet</td><td>${s.wan_name == 'wwan' ? 'USB 4G (' + esc(s.wan_dev) + ')' : 'WAN cáp (' + esc(s.wan_dev || '—') + ')'}</td></tr><tr><td class="mute">LAN IP</td><td>${esc(s.lan_ip)}</td></tr><tr><td class="mute">DNS hiện tại</td><td>${esc((s.dns || []).join(', ') || '—')}</td></tr><tr><td class="mute">Giờ hệ thống</td><td>${esc(s.time)}</td></tr><tr><td class="mute">Mã thiết bị</td><td>${esc(s.device_id || '')}</td></tr><tr><td class="mute">Kiểm tra bản quyền qua</td><td>${esc(s.lic_route || 'Trực tiếp')}</td></tr><tr><td class="mute">Bản quyền</td><td><b style="color:var(--sig)">${esc(s.lic_text || '')}</b></td></tr></table></div></div>`;
+  <div class="card"><h2>Thông tin thiết bị</h2><div class="tbl"><table class="mono"><tr><td class="mute">Model</td><td>${esc(s.model || 'Khanh Router R3P')}</td></tr><tr><td class="mute">Hệ điều hành</td><td>${esc(s.release)}</td></tr><tr><td class="mute">Đường ra Internet</td><td>${s.wan_name == 'wwan' ? 'Mạng di động 4G (' + esc(s.wan_dev) + ')' : 'Cổng WAN cáp (' + esc(s.wan_dev || '—') + ')'}</td></tr><tr><td class="mute">Địa chỉ quản trị (LAN)</td><td>${esc(s.lan_ip)}</td></tr><tr><td class="mute">DNS hiện tại</td><td>${esc((s.dns || []).join(', ') || '—')}</td></tr><tr><td class="mute">Giờ hệ thống</td><td>${esc(s.time)}</td></tr><tr><td class="mute">Mã thiết bị</td><td>${esc(s.device_id || '')}</td></tr><tr><td class="mute">Bản quyền</td><td><b style="color:var(--sig)">${esc(s.lic_text || '')}</b></td></tr></table></div></div>`;
 }
 function updTop() {
   const e = $('#top-dev'); if (!e || !S) return;
@@ -178,7 +177,7 @@ function devCard(c, i) {
   return `<div class="dev ${blk || sa ? 'blk' : ''}" data-q="${esc((nm + ' ' + c.ip + ' ' + c.mac).toLowerCase())}" data-px="${rule.use_proxy || lk ? '1' : '0'}" data-blk="${blk || sa ? '1' : '0'}">
     <div class="hd"><div class="av">${esc((nm || '?').trim().charAt(0).toUpperCase() || '?')}</div>
       <div class="nm"><b>${esc(nm)}</b><span class="mono mute">${esc(c.ip)} · ${esc(c.mac)}</span></div>
-      <button class="btn s g n" title="Đổi tên" onclick="renameDev(${i})">✎</button></div>
+      <button class="btn s g n" title="Đổi tên" aria-label="Đổi tên thiết bị" onclick="renameDev(${i})">${ico('edit', 14)}</button></div>
     <div class="tags">${tags}</div>
     <div class="tf" id="${ipKey(c.ip)}"><span>Đang thu thập số liệu…</span></div>
     ${routing}${rotHtml(c, i, rule, lk)}
@@ -189,8 +188,8 @@ function devCard(c, i) {
     </div>
     <div class="row acts">
       <button class="btn s ${blk ? 'g' : 'r'} n" onclick="go('block',{mac:'${c.mac}'})">${blk ? 'Bỏ chặn' : 'Chặn'}</button>
-      <button class="btn s b n" onclick="schedOpen('${c.mac}')">⏱ Hẹn giờ chặn</button>
-      <button class="btn s b n" onclick="quotaOpen('${c.mac}')">📊 Hạn mức</button>
+      <button class="btn s b n" onclick="schedOpen('${c.mac}')">${ico('clock', 13)} Hẹn giờ</button>
+      <button class="btn s b n" onclick="quotaOpen('${c.mac}')">${ico('chart', 13)} Hạn mức</button>
       ${has ? '' : `<button class="btn s g n" onclick="leaseAddDev(${i})">Gắn IP</button>`}
     </div></div>`;
 }
@@ -216,7 +215,7 @@ function vClients() {
       const m = (d.devices || {})[k.mac] || {}, b = d.blocked.includes(k.mac);
       return `<div class="item"><div class="ih"><b>${esc(m.alias || k.name)}</b>${b ? '<span class="tag r">Đã chặn</span>' : ''}${m.isolate ? '<span class="tag v">Cô lập</span>' : ''}${m.sched && m.sched.on ? '<span class="tag a">Có lịch</span>' : ''}</div>
       <div class="ib"><span class="mono">${esc(k.mac)}</span>${k.ip ? `<span class="mono mute">${esc(k.ip)}</span>` : ''}${((d.known || {})[k.mac] || {}).seen ? `<span class="mute">Thấy lần cuối: ${ts2str(d.known[k.mac].seen)}</span>` : ''}</div>
-      <div class="row acts"><button class="btn s n" onclick="go('dev_wol',{mac:'${k.mac}'},{reload:false})">⏻ Đánh thức (WOL)</button>${b ? `<button class="btn s g n" onclick="go('block',{mac:'${k.mac}'})">Bỏ chặn</button>` : ''}<button class="btn s b n" onclick="schedOpen('${k.mac}')">⏱ Hẹn giờ</button></div></div>`;
+      <div class="row acts"><button class="btn s n" onclick="go('dev_wol',{mac:'${k.mac}'},{reload:false})">${ico('power', 13)} Đánh thức (WOL)</button>${b ? `<button class="btn s g n" onclick="go('block',{mac:'${k.mac}'})">Bỏ chặn</button>` : ''}<button class="btn s b n" onclick="schedOpen('${k.mac}')">${ico('clock', 13)} Hẹn giờ</button></div></div>`;
     }).join('')}</div>` : ''}`;
 }
 function filtClients() {
@@ -246,7 +245,7 @@ function renameDev(i) {
 }
 function schedOpen(mac) {
   const m = ((S.data.devices || {})[mac] || {}).sched || { on: true, days: [0, 1, 2, 3, 4, 5, 6], start: '22:00', end: '06:00' };
-  modal(`<h2>⏱ Hẹn giờ chặn Internet</h2>
+  modal(`<h2>Hẹn giờ chặn Internet</h2>
     <p class="hint" style="margin:0 0 14px">Thiết bị <span class="mono">${esc(mac)}</span> sẽ bị chặn mạng trong khung giờ đã chọn. Qua đêm được hỗ trợ (vd 22:00 → 06:00 tính từ ngày bắt đầu).</p>
     <label class="chk"><input type="checkbox" id="sc_on" ${m.on ? 'checked' : ''}>Bật lịch chặn</label>
     <label>Ngày áp dụng</label>
@@ -265,7 +264,7 @@ async function schedSave(mac) {
 function quotaOpen(mac) {
   const m = (S.data.devices || {})[mac] || {}, q = m.quota || 0, gb = q >= 1024 && q % 1024 == 0;
   const u = USG.d && USG.d.dev ? USG.d.dev[mac] : null;
-  modal(`<h2>📊 Hạn mức dữ liệu mỗi ngày</h2>
+  modal(`<h2>Hạn mức dữ liệu mỗi ngày</h2>
     <p class="hint" style="margin:0 0 14px">Thiết bị <span class="mono">${esc(mac)}</span> dùng hết hạn mức (tải xuống + tải lên) trong ngày sẽ bị chặn mạng tới 0h. Đặt 0 để bỏ hạn mức.${u ? ` Hôm nay đã dùng: <b>${bytes(u.trx + u.ttx)}</b>.` : ''}</p>
     <div class="row"><input id="qv" type="number" inputmode="decimal" min="0" value="${gb ? q / 1024 : q}"><select id="qu" class="n" style="max-width:100px"><option value="1" ${gb ? '' : 'selected'}>MB</option><option value="1024" ${gb ? 'selected' : ''}>GB</option></select></div>
     <div class="row" style="margin-top:16px"><button class="btn n" onclick="quotaSave('${mac}')">Lưu hạn mức</button><button class="btn g n" onclick="closeModal()">Đóng</button></div>`);

@@ -70,8 +70,8 @@ cat << EOF > "$OUT_DIR/etc/banner"
  | . \\|  _  |/ ___ \\| |\\  |  _  | |  _ <| |_| | |_| | | | | |___|  _ <
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_| |_| \\_\\\\___/ \\___/  |_| |_____|_| \\_\\
 
-  KHANH ROUTER OS v${VER:-9.5.11} — Xiaomi Mi Router 3 Pro (R3P)
-  Web UI: http://192.168.5.1  (Standalone Firmware · No LuCI)
+  KHANH ROUTER OS v${VER:-10.0.0} — Xiaomi Mi Router 3 Pro (R3P)
+  Web UI: http://192.168.5.1  (Standalone Router OS)
  -----------------------------------------------------------------------
 EOF
 
@@ -87,8 +87,8 @@ uci set system.ntp='timeserver'
 uci set system.ntp.enabled='1'
 uci set system.ntp.enable_server='0'
 uci del system.ntp.server >/dev/null 2>&1
-uci add_list system.ntp.server='0.openwrt.pool.ntp.org'
-uci add_list system.ntp.server='1.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='0.pool.ntp.org'
+uci add_list system.ntp.server='1.pool.ntp.org'
 uci add_list system.ntp.server='time.google.com'
 uci commit system
 

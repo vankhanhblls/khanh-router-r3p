@@ -294,7 +294,7 @@ def act_settings(d):
     if um not in ('direct', 'tproxy', 'block'):
         return bad("Chế độ UDP không hợp lệ")
     if um == 'tproxy' and not has_tproxy():
-        return bad("Router chưa có TPROXY. Cài: opkg install iptables-mod-tproxy kmod-nf-tproxy (hoặc chọn UDP đi thẳng)")
+        return bad("Thiết bị chưa hỗ trợ chế độ UDP qua proxy (hãy chọn UDP đi thẳng hoặc Chặn toàn bộ UDP)")
     bd = [x.strip() for x in str(d.get('block_domains', '')).replace(',', '\n').splitlines() if x.strip()]
     if not all(DOM_RE.match(x) for x in bd):
         return bad("Tên miền chặn chứa ký tự không hợp lệ")

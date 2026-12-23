@@ -734,6 +734,8 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
 
     # Hoán đổi nguyên tử các chuỗi (KHÔNG có khoảng hở!)
     C += atomic_chain_cmds('mangle', 'PROXY_MANGLE', 'PREROUTING', mangle_rules)
+    # Tối ưu MTU/MSS cho đường truyền 4G MBIM/PPPoE giúp tránh phân mảnh gói TCP/TLS gây giật & tăng ping
+    C += atomic_chain_cmds('mangle', 'PROXY_MSS', 'FORWARD', ['-p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu'])
     C += atomic_chain_cmds('nat', 'PROXY_REDIRECT', 'PREROUTING', nat_rules)
     C += atomic_chain_cmds('filter', 'PROXY_QUIC_BLOCK', 'FORWARD', fwd_rules)
     C += atomic_chain_cmds('filter', 'PROXY_KILL_IN', 'INPUT', in_rules)

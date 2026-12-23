@@ -31,6 +31,21 @@ _LAST_ERRORS = {}
 _XRAY_CAP = {"bin": None, "use_run": None}
 
 
+def _optimal_gogc():
+    """Tối ưu Go GC theo dung lượng RAM thật của router:
+    Xiaomi R3P có 512MB RAM -> đặt GOGC=80 giúp giảm 4 lần số lần dừng GC trên CPU MIPS, hạ ping rõ rệt!
+    """
+    try:
+        with open('/proc/meminfo') as f:
+            for ln in f:
+                if ln.startswith('MemTotal:'):
+                    kb = int(ln.split()[1])
+                    return '80' if kb >= 240000 else ('40' if kb >= 120000 else '20')
+    except Exception:
+        pass
+    return '40'
+
+
 def xray_bin(force=False):
     """Tìm đường dẫn thực thi của xray (hoặc v2ray dự phòng) trên OpenWrt."""
     if not force and _XRAY_CAP['bin'] is not None:
@@ -246,10 +261,10 @@ def build_proxy_config(p, pt, settings, use_tproxy, relay_p=None, compat_tier=0)
     if exit_dns:
         if compat_tier == 0:
             conf["fakedns"] = [{"ipPool": FAKE_NET, "poolSize": 65535}]
-            conf["dns"] = {"servers": ["fakedns", "tcp://1.1.1.1"], "queryStrategy": "UseIPv4"}
+            conf["dns"] = {"servers": ["fakedns", "1.1.1.1"], "queryStrategy": "UseIPv4"}
         else:
             conf["fakedns"] = {"ipPool": FAKE_NET, "poolSize": 65535}
-            conf["dns"] = {"servers": ["fakedns", "tcp://1.1.1.1"]}
+            conf["dns"] = {"servers": ["fakedns", "1.1.1.1"]}
         conf["outbounds"].append({"protocol": "dns", "tag": "dns-out"})
         dns_rules.append({"type": "field", "inboundTag": [f"in_dns_{pid}"], "outboundTag": "dns-out"})
         # DNS nội bộ của chính Xray instance này LUÔN đi qua chính out_<pid> (không bao giờ chéo proxy khác!)
@@ -347,7 +362,7 @@ def _start_instance(p, pt, settings, use_tproxy, relay_p=None):
     pid = p['id']
     xb = xray_bin()
     if not xb:
-        err = "Chưa cài gói xray-core trên router! Hãy vào Hệ thống → Trình cài đặt để cài xray-core (hoặc chạy: opkg install xray-core)"
+        err = "Thiếu nhân định tuyến Proxy/VPN trên thiết bị! Hãy kiểm tra lại bản firmware hoặc khởi động lại router."
         _LAST_ERRORS[pid] = err
         log("[Xray]", err)
         return False
@@ -393,7 +408,7 @@ def _start_instance(p, pt, settings, use_tproxy, relay_p=None):
     _stop_instance(pid)
     os.replace(tmp_path, cpath)
 
-    env = {**os.environ, "GOGC": "20"}
+    env = {**os.environ, "GOGC": _optimal_gogc()}
     err_cap = f'/tmp/.khanh_xerr_{_safe_pid(pid)}.log'
     try:
         lf = open(err_cap, 'wb')

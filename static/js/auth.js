@@ -148,7 +148,7 @@ async function swScan() {
   if (!r || !r.ok) { l.innerHTML = `<span style="color:var(--red)">${esc((r && r.error) || 'Không quét được')}</span>`; return; }
   SW.aps = r.aps.sort((a, b) => (b.signal || -100) - (a.signal || -100));
   l.innerHTML = SW.aps.length ? SW.aps.map((ap, i) => `<div class="item" style="padding:10px 12px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px">
-    <div style="min-width:0"><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ap.enc ? '🔒 ' : ''}${esc(ap.ssid)}</b><span class="mute" style="font-size:12px">${ap.signal != null ? ap.signal + ' dBm' : ''}${ap.channel ? ' · kênh ' + ap.channel : ''}</span></div>
+    <div style="min-width:0"><b style="display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ap.enc ? `<span class="ic mute">${ico('lock', 13)}</span>` : ''}${esc(ap.ssid)}</b><span class="mute" style="font-size:12px">${ap.signal != null ? ap.signal + ' dBm' : ''}${ap.channel ? ' · kênh ' + ap.channel : ''}</span></div>
     <button type="button" class="btn s g n" onclick="swPick(${i})">Chọn</button></div>`).join('') : '<span class="mute">Không thấy Wi-Fi nào. Thử băng tần khác hoặc quét lại.</span>';
 }
 function swPick(i) {

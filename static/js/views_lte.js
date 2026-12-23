@@ -1,9 +1,9 @@
-// Card 4G/5G Manager: auto-detection, missing-driver installer, signal metrics, IMEI/SIM, SMS, USSD & AT console
+// Card 4G/5G Manager: auto-detection, driver installer, signal metrics, IMEI/SIM, SMS & USSD
 
 let LTE = {
   scan: null, st: null, cfg: null, loaded: false, installing: false,
   tab: 'overview', sms: null, smsErr: '', smsBusy: false, smsStorage: null,
-  diag: null, diagBusy: false, ussdOut: '', ussdBusy: false, atOut: '',
+  diag: null, diagBusy: false, ussdOut: '', ussdBusy: false,
   connWatch: null, connState: null
 };
 
@@ -19,15 +19,15 @@ const APNS = [
   ['Vietnamobile', 'internet'], ['Wintel / Reddi', 'internet'], ['Gmobile', 'internet'], ['Quốc tế', 'internet']
 ];
 const LTE_CATALOG = [
-  ['Quectel EC25, EC21, EG25-G, EM05, EM06, EP06, EM12-G, EM160R', 'QMI / MBIM + AT', 'qmi / mbim', 'Hỗ trợ đầy đủ IMEI, RSRP/SINR/Band, SMS, USSD, đổi IP qua AT'],
-  ['Quectel RM500Q, RM520N, RG500Q (5G M.2)', 'QMI / MBIM + AT', 'qmi / mbim', 'Cài thêm kmod-mhi-bus/kmod-wwan nếu cắm khe PCIe M.2'],
-  ['Sierra Wireless EM7455, MC7455, EM7430, EM7565, EM9190', 'QMI / MBIM + AT', 'qmi / mbim', 'Hỗ trợ đọc IMEI, sóng, SMS, đổi chế độ mạng'],
-  ['Fibocom L850-GL, L860-GL, FM150, NL668 · Dell DW5821e', 'MBIM / QMI', 'mbim', 'Cần kmod-usb-net-cdc-mbim + umbim + sms-tool'],
-  ['SIMCom SIM7600, A7600, SIM8200', 'QMI / RNDIS + AT', 'qmi / dhcp', 'Hỗ trợ đầy đủ IMEI, sóng, SMS, USSD qua cổng AT'],
-  ['Huawei E3372, E8372, E5573, E5577 (HiLink)', 'RNDIS/ECM (HiLink)', 'dhcp', 'Đọc IMEI, sóng, SMS, USSD, đổi IP trực tiếp qua HiLink API (192.168.8.1)'],
-  ['Huawei ME909s, ME906s, E3372 Stick', 'NCM / PPP + AT', 'ncm', 'Cần usb-modeswitch, kmod-usb-net-huawei-cdc-ncm, sms-tool'],
+  ['Quectel EC25, EC21, EG25-G, EM05, EM06, EP06, EM12-G, EM160R', 'QMI / MBIM', 'qmi / mbim', 'Hỗ trợ đầy đủ IMEI, mức sóng, Band, SMS, USSD, đổi IP nhanh'],
+  ['Quectel RM500Q, RM520N, RG500Q (5G M.2)', 'QMI / MBIM', 'qmi / mbim', 'Hỗ trợ kết nối tốc độ cao 4G/5G và SMS'],
+  ['Sierra Wireless EM7455, MC7455, EM7430, EM7565, EM9190', 'QMI / MBIM', 'qmi / mbim', 'Hỗ trợ đọc IMEI, sóng, SMS, chuyển chế độ mạng'],
+  ['Fibocom L850-GL, L860-GL, FM150, NL668 · Dell DW5821e', 'MBIM / QMI', 'mbim', 'Tích hợp sẵn driver MBIM và SMS trên Khanh Router OS'],
+  ['SIMCom SIM7600, A7600, SIM8200', 'QMI / RNDIS', 'qmi / dhcp', 'Hỗ trợ đầy đủ IMEI, sóng, SMS, USSD'],
+  ['Huawei E3372, E8372, E5573, E5577 (HiLink)', 'HiLink', 'dhcp', 'Đọc IMEI, sóng, SMS, USSD và đổi IP trực tiếp'],
+  ['Huawei ME909s, ME906s, E3372 Stick', 'NCM / PPP', 'ncm', 'Hỗ trợ nhận diện tự động và SMS'],
   ['ZTE MF79U, MF823, MF833, ME3630', 'RNDIS / QMI', 'dhcp / qmi', 'Kiểm tra dải IP dongle tránh trùng IP LAN router'],
-  ['Điện thoại Android / iPhone USB Tethering', 'RNDIS / ipheth', 'dhcp', 'Android bật USB tethering; iPhone cài kmod-usb-net-ipheth + usbmuxd']
+  ['Điện thoại Android / iPhone USB Tethering', 'USB Tethering', 'dhcp', 'Bật chia sẻ mạng qua USB trên điện thoại']
 ];
 
 function lteVal() {
@@ -58,7 +58,7 @@ function lteStrength(rsrp) {
   return rsrp == null ? 0 : rsrp >= -80 ? 5 : rsrp >= -90 ? 4 : rsrp >= -100 ? 3 : rsrp >= -110 ? 2 : 1;
 }
 function bars(n) {
-  return `<span class="bars">${[4, 7, 10, 13, 16].map((h, i) => `<i style="height:${h}px" class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
+  return `<span class="bars">${[4, 7, 10, 12, 14].map((h, i) => `<i style="height:${h}px" class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
 }
 function sigQuality(n) {
   if (n >= 5) return '<span class="tag g">Rất tốt</span>';
@@ -92,24 +92,24 @@ function vLte() {
   return `<div class="card" style="padding:14px 18px">
     <div class="row" style="justify-content:space-between;align-items:center">
       <div class="tabs" style="margin:0">
-        ${tabBtn('overview', '📶 Tổng quan & Sóng')}
-        ${tabBtn('sms', '💬 SMS & USSD' + (smsCnt ? ` (${smsCnt})` : ''))}
-        ${tabBtn('detect', '🔌 Card 4G & Driver' + (miss + conf ? ` · ${miss + conf} cần xử lý` : ''))}
-        ${tabBtn('config', '⚙️ Cấu hình & AT')}
+        ${tabBtn('overview', 'Tổng quan & Sóng')}
+        ${tabBtn('sms', 'SMS & USSD' + (smsCnt ? ` (${smsCnt})` : ''))}
+        ${tabBtn('detect', 'Thiết bị & Driver' + (miss + conf ? ` (${miss + conf})` : ''))}
+        ${tabBtn('config', 'Cấu hình')}
       </div>
       <div class="row n" style="gap:6px">
-        <button class="btn s b n" onclick="lteRotateIp()" title="Tắt/bật sóng 4G để lấy IP mới">🔄 Đổi IP 4G</button>
-        <button class="btn s g n" onclick="lteRefreshAll()">↻ Làm mới</button>
+        <button class="btn s b n" onclick="lteRotateIp()" title="Làm mới kết nối di động để nhận IP mới">${ico('refresh', 13)} Đổi IP 4G</button>
+        <button class="btn s g n" onclick="lteRefreshAll()">Làm mới</button>
       </div>
     </div>
   </div>
-  ${conf ? `<div class="note" style="border-color:var(--red);color:var(--red);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-    <span>⚠️ <b>Phát hiện xung đột Card Dell DW5821e:</b> đang cài <b>usb-modeswitch</b> khiến card không nhận cổng MBIM/QMI/AT!</span>
-    <button class="btn s r n" onclick="lteFixDw5821e()">🔧 Gỡ usb-modeswitch ngay</button>
+  ${conf ? `<div class="note err" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <span><b>Phát hiện xung đột Card Dell DW5821e:</b> cần gỡ gói chuyển chế độ USB để card nhận đúng cổng kết nối.</span>
+    <button class="btn s r n" onclick="lteFixDw5821e()">Khắc phục ngay</button>
   </div>` : ''}
   ${miss && LTE.tab !== 'detect' ? `<div class="note" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-    <span>Phát hiện còn thiếu <b>${miss} gói driver/công cụ</b> cho card 4G đang cắm (${esc(LTE.scan.missing_pkgs.slice(0, 4).join(', '))}${miss > 4 ? '…' : ''}).</span>
-    <button class="btn s a n" onclick="lteTab('detect');setTimeout(()=>lteInstall('auto'),150)">⚡ Tự động cài driver còn thiếu</button>
+    <span>Phát hiện còn thiếu <b>${miss} thành phần driver</b> cho card 4G đang cắm.</span>
+    <button class="btn s a n" onclick="lteTab('detect');setTimeout(()=>lteInstall('auto'),150)">Tự động cài driver còn thiếu</button>
   </div>` : ''}
   ${body}`;
 }
@@ -117,17 +117,16 @@ function vLte() {
 function lteOverviewHTML() {
   const dg = LTE.diag;
   const diagBox = dg ? `<div class="card">
-    <h2>Kết quả chẩn đoán 4G &amp; SMS</h2>
+    <h2>Kết quả kiểm tra 4G &amp; SMS</h2>
     ${(dg.issues && dg.issues.length)
-      ? `<div class="note" style="border-color:var(--red);color:var(--red)"><b>Phát hiện ${dg.issues.length} vấn đề:</b><ul style="margin:6px 0 0;padding-left:18px">${dg.issues.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`
-      : `<div class="item" style="border-color:var(--sig)"><b style="color:var(--sig)">✓ Thông số modem &amp; SIM bình thường!</b></div>`}
-    <pre style="margin-top:8px;max-height:240px">${esc(Object.entries(dg.details || {}).map(([k, v]) => `${k}: ${v}`).join('\n'))}</pre>
+      ? `<div class="note err"><b>Phát hiện ${dg.issues.length} vấn đề cần xử lý:</b><ul style="margin:6px 0 0;padding-left:18px">${dg.issues.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+      : `<div class="note ok">Modem, SIM và tín hiệu di động đang hoạt động bình thường.</div>`}
   </div>` : '';
   return `<div class="card">
     <h2>Trạng thái kết nối &amp; Mức sóng
       <span class="row n" style="gap:6px">
-        <button class="btn s a n" onclick="lteFixConn()">🔧 Sửa lỗi 4G &amp; SMS</button>
-        <button class="btn s b n" ${LTE.diagBusy ? 'disabled' : ''} onclick="lteDiag()">${LTE.diagBusy ? 'Đang kiểm tra…' : '🩺 Chẩn đoán'}</button>
+        <button class="btn s a n" onclick="lteFixConn()">Sửa lỗi 4G &amp; SMS</button>
+        <button class="btn s b n" ${LTE.diagBusy ? 'disabled' : ''} onclick="lteDiag()">${LTE.diagBusy ? 'Đang kiểm tra…' : 'Kiểm tra nhanh'}</button>
         <button class="btn s g n" onclick="lteCtl('up')">Kết nối</button>
         <button class="btn s g n" onclick="lteCtl('restart')">Kết nối lại</button>
         <button class="btn s r n" onclick="lteCtl('down')">Ngắt</button>
@@ -139,14 +138,14 @@ function lteOverviewHTML() {
   <div class="card">
     <h2>Điều khiển nhanh Card 4G</h2>
     <div class="row">
-      <button class="btn b s n" onclick="lteRotateIp()">🔄 Đổi IP 4G (Chế độ máy bay)</button>
+      <button class="btn b s n" onclick="lteRotateIp()">${ico('refresh', 13)} Đổi IP 4G</button>
       <button class="btn g s n" onclick="lteNetMode('auto')">Mạng: Tự động</button>
       <button class="btn g s n" onclick="lteNetMode('4g')">Chỉ 4G LTE</button>
       <button class="btn g s n" onclick="lteNetMode('5g')">Ưu tiên 5G</button>
       <button class="btn g s n" onclick="lteNetMode('3g')">Chỉ 3G</button>
-      <button class="btn r s n" onclick="lteModemReboot()">⏻ Khởi động lại Card 4G</button>
+      <button class="btn r s n" onclick="lteModemReboot()">${ico('power', 13)} Khởi động lại Card 4G</button>
     </div>
-    <p class="hint">Đổi IP 4G bật/tắt sóng (AT+CFUN=0→1 hoặc HiLink dataswitch) để nhà mạng cấp địa chỉ IP mới sạch sẽ mà không cần khởi động lại router.</p>
+    <p class="hint">Đổi IP 4G sẽ tạm tắt và bật lại sóng di động để nhà mạng cấp địa chỉ IP mới mà không cần khởi động lại router.</p>
   </div>`;
 }
 
@@ -158,44 +157,42 @@ function lteStHTML() {
   const hasModem = !!(m.imei || m.model || m.operator || m.at_port || (m.sources && m.sources.length));
 
   let h = `<div class="row" style="margin-bottom:12px">
-    <span class="pill n ${r.up ? 'up' : 'dn'}">${r.up ? '4G đã kết nối' : (r.pending ? 'Đang kết nối…' : (r.configured ? '4G chưa kết nối' : 'Chưa cấu hình WAN 4G'))}</span>
-    <span class="pill n ${r.active ? 'up' : ''}">${r.active ? 'Đang là đường ra Internet' : 'Dự phòng / Không phải đường chính'}</span>
-    ${r.failover_active ? '<span class="pill n dn">Failover: WAN cáp mất mạng → đang dùng 4G</span>' : ''}
-    ${r.proto ? `<span class="pill n">${esc((r.proto || '').toUpperCase())} · ${esc(r.device || '')}</span>` : ''}
+    <span class="pill n ${r.up ? 'up' : 'dn'}">${r.up ? '4G đã kết nối' : (r.pending ? 'Đang kết nối…' : (r.configured ? '4G chưa kết nối' : 'Chưa cấu hình 4G'))}</span>
+    <span class="pill n ${r.active ? 'up' : ''}">${r.active ? 'Đang là đường ra Internet' : 'Đường dự phòng'}</span>
+    ${r.failover_active ? '<span class="pill n warn">WAN cáp mất mạng → đang chạy 4G</span>' : ''}
+    ${r.proto ? `<span class="pill n">${esc((r.proto || '').toUpperCase())}</span>` : ''}
     ${m.net_type ? `<span class="pill n up">${esc(m.net_type)}${m.band ? ' · ' + esc(m.band) : ''}</span>` : ''}
   </div>`;
 
   if (r.conflict) {
-    h += `<div class="note">IP của card/dongle (${esc(r.ip)}) trùng dải LAN của router. Hãy đổi IP LAN router (trang Mạng) sang dải khác, ví dụ 192.168.50.1.</div>`;
+    h += `<div class="note">IP của card/dongle (${esc(r.ip)}) trùng dải LAN của router. Hãy đổi IP LAN ở trang Mạng sang dải khác.</div>`;
   }
   if (m.cfun != null && m.cfun !== 1) {
-    h += `<div class="note" style="border-color:var(--red);color:var(--red)">⚠️ Modem đang ở chế độ <b>CFUN=${esc(m.cfun)}</b> (chế độ máy bay / FCC Lock) nên chưa kết nối mạng &amp; SMS được! Hãy bấm <b>🔧 Sửa lỗi 4G &amp; SMS</b> ở góc trên.</div>`;
+    h += `<div class="note err">Modem đang ở chế độ tạm khóa sóng (chế độ máy bay). Hãy bấm <b>Sửa lỗi 4G &amp; SMS</b> ở góc trên để kích hoạt lại.</div>`;
   }
   if (r.errors && r.errors.length) {
-    h += `<div class="note" style="border-color:var(--red);color:var(--red)">⚠️ Lỗi kết nối 4G từ hệ thống: <b class="mono">${esc(r.errors.join(', '))}</b> — bấm <b>🩺 Chẩn đoán</b> hoặc <b>🔧 Sửa lỗi 4G &amp; SMS</b> để kiểm tra APN/MBIM/SIM.</div>`;
+    h += `<div class="note err">Lỗi kết nối 4G: <b class="mono">${esc(r.errors.join(', '))}</b> — bấm <b>Kiểm tra nhanh</b> hoặc <b>Sửa lỗi 4G &amp; SMS</b> để khắc phục.</div>`;
   }
   h += lteConnBoxHTML(r);
 
-  // Thẻ chỉ số sóng trực quan
   h += `<div class="grid g4" style="margin-bottom:14px">
-    <div class="card stat" style="margin:0"><div class="k">Mức sóng</div><div class="v" style="font-size:19px">${bars(bCount)} ${bCount}/5</div><div class="s">${sigQuality(bCount)} ${m.operator ? '· ' + esc(m.operator) : ''}</div></div>
-    <div class="card stat" style="margin:0"><div class="k">RSRP / RSSI</div><div class="v" style="font-size:19px">${m.rsrp != null ? m.rsrp + ' dBm' : (m.rssi != null ? m.rssi + ' dBm' : '—')}</div><div class="s">CSQ: ${m.csq != null ? m.csq + '/31' : '—'} · RSRQ: ${m.rsrq != null ? m.rsrq + ' dB' : '—'}</div></div>
-    <div class="card stat" style="margin:0"><div class="k">SINR / Band</div><div class="v" style="font-size:19px">${m.sinr != null ? m.sinr + ' dB' : (m.band || '—')}</div><div class="s">${m.band ? 'Band ' + esc(m.band) : 'Band: —'}${m.cell_id ? ' · Cell ' + esc(m.cell_id) : ''}</div></div>
-    <div class="card stat" style="margin:0"><div class="k">IP 4G / Lưu lượng</div><div class="v" style="font-size:17px">${esc(r.ip || '—')}</div><div class="s">↓ ${bytes(r.rx)} · ↑ ${bytes(r.tx)}</div></div>
+    <div class="card stat" style="margin:0"><div class="k">Mức sóng</div><div class="v" style="font-size:18px">${bars(bCount)} ${bCount}/5</div><div class="s">${sigQuality(bCount)} ${m.operator ? '· ' + esc(m.operator) : ''}</div></div>
+    <div class="card stat" style="margin:0"><div class="k">RSRP / RSSI</div><div class="v" style="font-size:18px">${m.rsrp != null ? m.rsrp + ' dBm' : (m.rssi != null ? m.rssi + ' dBm' : '—')}</div><div class="s">CSQ: ${m.csq != null ? m.csq + '/31' : '—'} · RSRQ: ${m.rsrq != null ? m.rsrq + ' dB' : '—'}</div></div>
+    <div class="card stat" style="margin:0"><div class="k">SINR / Band</div><div class="v" style="font-size:18px">${m.sinr != null ? m.sinr + ' dB' : (m.band || '—')}</div><div class="s">${m.band ? 'Band ' + esc(m.band) : 'Band: —'}${m.cell_id ? ' · Cell ' + esc(m.cell_id) : ''}</div></div>
+    <div class="card stat" style="margin:0"><div class="k">IP 4G / Lưu lượng</div><div class="v" style="font-size:16px">${esc(r.ip || '—')}</div><div class="s">↓ ${bytes(r.rx)} · ↑ ${bytes(r.tx)}</div></div>
   </div>`;
 
-  // Bảng thông tin Card 4G & SIM (IMEI, IMSI, ICCID, Firmware...)
   h += `<div class="grid g2">
     <div class="tbl"><table>
       <tr><th colspan="2">Thông tin Card 4G &amp; SIM</th></tr>
-      <tr><td class="mute">IMEI</td><td class="mono">${m.imei ? `<b>${esc(m.imei)}</b> <button class="btn s g n" style="margin-left:6px" onclick="copyText('${esc(m.imei)}','IMEI')">Copy</button>` : '—'}</td></tr>
+      <tr><td class="mute">IMEI</td><td class="mono">${m.imei ? `<b>${esc(m.imei)}</b> <button class="btn s g n" style="margin-left:6px" onclick="copyText('${esc(m.imei)}','IMEI')">Sao chép</button>` : '—'}</td></tr>
       <tr><td class="mute">IMSI</td><td class="mono">${esc(m.imsi || '—')}</td></tr>
-      <tr><td class="mute">ICCID (Số SIM)</td><td class="mono">${m.iccid ? `${esc(m.iccid)} <button class="btn s g n" style="margin-left:6px" onclick="copyText('${esc(m.iccid)}','ICCID')">Copy</button>` : '—'}</td></tr>
+      <tr><td class="mute">ICCID (Số SIM)</td><td class="mono">${m.iccid ? `${esc(m.iccid)} <button class="btn s g n" style="margin-left:6px" onclick="copyText('${esc(m.iccid)}','ICCID')">Sao chép</button>` : '—'}</td></tr>
       <tr><td class="mute">Số điện thoại</td><td class="mono">${esc(m.msisdn || '—')}</td></tr>
       <tr><td class="mute">Trạng thái SIM</td><td>${m.sim_status ? `<span class="tag ${/ready|sẵn/i.test(m.sim_status) ? 'g' : 'a'}">${esc(m.sim_status)}</span>` : '—'}</td></tr>
       <tr><td class="mute">Hãng / Model</td><td>${esc([m.manufacturer, m.model].filter(Boolean).join(' ') || '—')}</td></tr>
-      <tr><td class="mute">Firmware</td><td class="mono" style="font-size:11.5px">${esc(m.firmware || '—')}</td></tr>
-      <tr><td class="mute">Nhiệt độ / Cổng AT</td><td class="mono">${esc(m.temp || '—')} · ${esc(m.at_port || 'Chưa có cổng AT')}</td></tr>
+      <tr><td class="mute">Firmware modem</td><td class="mono" style="font-size:11.5px">${esc(m.firmware || '—')}</td></tr>
+      <tr><td class="mute">Nhiệt độ card</td><td class="mono">${esc(m.temp || '—')}</td></tr>
     </table></div>
     <div class="tbl"><table>
       <tr><th colspan="2">Thông tin mạng di động</th></tr>
@@ -206,12 +203,11 @@ function lteStHTML() {
       <tr><td class="mute">Gateway</td><td class="mono">${esc(r.gw || '—')}</td></tr>
       <tr><td class="mute">DNS</td><td class="mono">${esc((r.dns || []).join(', ') || '—')}</td></tr>
       <tr><td class="mute">Thời gian kết nối</td><td class="mono">${r.uptime ? dur(r.uptime) : '—'}</td></tr>
-      <tr><td class="mute">Nguồn đọc dữ liệu</td><td class="mono mute">${esc((m.sources || []).join(' + ') || '—')}</td></tr>
     </table></div>
   </div>`;
 
   if (!r.configured && !hasModem) {
-    h += `<div class="note" style="margin-top:12px">Chưa phát hiện hoặc chưa cấu hình Card 4G. Chuyển sang tab <b>Card 4G &amp; Driver</b> để quét thiết bị và tự động cài driver còn thiếu.</div>`;
+    h += `<div class="note info" style="margin-top:12px">Chưa phát hiện hoặc chưa cấu hình Card 4G. Chuyển sang mục <b>Thiết bị &amp; Driver</b> để quét thiết bị.</div>`;
   }
   if (r.proto == 'dhcp' && r.gw) {
     h += `<p style="margin:12px 0 0"><a class="btn g s" href="http://${esc(r.gw)}/" target="_blank">Mở trang quản trị dongle (${esc(r.gw)})</a></p>`;
@@ -223,9 +219,9 @@ function lteSmsHTML() {
   const list = Array.isArray(LTE.sms) ? LTE.sms : [];
   const stg = LTE.smsStorage;
   const stgNote = stg && (stg.max1 || stg.smsc)
-    ? `<div class="note" style="${stg.full_warn ? 'border-color:var(--red);color:var(--red)' : 'border-color:var(--line);color:var(--mute)'};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-         <span>${stg.full_warn ? '⚠️ <b>Bộ nhớ SMS ĐẦY — không thể nhận thêm tin mới! Hãy xóa bớt tin cũ.</b> · ' : ''}Bộ nhớ: <b>${esc(stg.mem1 || 'SIM')} (${stg.used1}/${stg.max1})</b>${stg.smsc ? ` · Trung tâm SMSC: <b class="mono">${esc(stg.smsc)}</b>` : ' · <b style="color:var(--red)">Chưa thấy SMSC</b>'}</span>
-         <button class="btn s a n" onclick="lteFixSms()">🔧 Sửa lỗi gửi/nhận SMS 4G</button>
+    ? `<div class="note ${stg.full_warn ? 'err' : 'info'}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+         <span>${stg.full_warn ? '<b>Bộ nhớ SMS ĐẦY — hãy xóa bớt tin cũ để nhận tin mới.</b> · ' : ''}Bộ nhớ: <b>${esc(stg.mem1 || 'SIM')} (${stg.used1}/${stg.max1})</b>${stg.smsc ? ` · Trung tâm tin nhắn: <b class="mono">${esc(stg.smsc)}</b>` : ' · <b style="color:var(--red)">Chưa có trung tâm SMS</b>'}</span>
+         <button class="btn s a n" onclick="lteFixSms()">Sửa lỗi gửi/nhận SMS</button>
        </div>` : '';
   const items = list.map(m => `<div class="item">
     <div class="ih" style="justify-content:space-between">
@@ -238,11 +234,11 @@ function lteSmsHTML() {
   return `<div class="grid g2">
     <div class="card">
       <h2>Gửi tin nhắn SMS
-      <button class="btn s a n" onclick="lteFixSms()">🔧 Sửa lỗi SMS 4G (CEMODE/SMSC)</button>
-    </h2>
+        <button class="btn s a n" onclick="lteFixSms()">Sửa lỗi SMS 4G</button>
+      </h2>
       <div class="f"><label>Số điện thoại nhận</label><input id="sms_to" placeholder="09xxxxxxxx hoặc 191, 888…"></div>
       <div class="f"><label>Nội dung tin nhắn (hỗ trợ tiếng Việt)</label><textarea id="sms_txt" rows="3" maxlength="480" placeholder="Nhập nội dung tin nhắn…"></textarea></div>
-      <button class="btn" onclick="lteSmsSend()">✉ Gửi SMS</button>
+      <button class="btn" onclick="lteSmsSend()">${ico('sms', 14)} Gửi SMS</button>
     </div>
     <div class="card">
       <h2>Kiểm tra tài khoản / Mã USSD</h2>
@@ -256,13 +252,13 @@ function lteSmsHTML() {
         <button class="btn s g n" onclick="$('#ussd_code').value='*098#';lteUssd()">*098# Viettel</button>
       </div>
       <pre id="ussd_out" ${LTE.ussdOut ? '' : 'hidden'}>${esc(LTE.ussdOut)}</pre>
-      <p class="hint">Gợi ý: với SIM Data không hỗ trợ USSD, bạn có thể nhắn tin SMS trực tiếp tới tổng đài (ví dụ Viettel: <b>KTTK</b> gửi <b>191</b>; Vinaphone: <b>DATA</b> gửi <b>888</b>; MobiFone: <b>KT ALL</b> gửi <b>999</b>).</p>
+      <p class="hint">Với SIM Data không hỗ trợ USSD, bạn có thể nhắn tin SMS trực tiếp tới tổng đài (Viettel: <b>KTTK</b> gửi <b>191</b>; Vinaphone: <b>DATA</b> gửi <b>888</b>; MobiFone: <b>KT ALL</b> gửi <b>999</b>).</p>
     </div>
   </div>
   <div class="card">
     <h2>Hộp thư SMS (${list.length})
       <span class="row n" style="gap:6px">
-        <button class="btn s b n" ${LTE.smsBusy ? 'disabled' : ''} onclick="lteSmsLoad()">${LTE.smsBusy ? 'Đang tải…' : '↻ Tải hộp thư'}</button>
+        <button class="btn s b n" ${LTE.smsBusy ? 'disabled' : ''} onclick="lteSmsLoad()">${LTE.smsBusy ? 'Đang tải…' : 'Tải hộp thư'}</button>
         ${list.length ? `<button class="btn s r n" onclick="lteSmsDel('all')">Xóa tất cả</button>` : ''}
       </span>
     </h2>
@@ -280,52 +276,52 @@ function lteDetectHTML() {
   const creasons = (sc && sc.conflict_reasons) || [];
 
   const confBox = conflicts.length
-    ? `<div class="note" style="border-color:var(--red);color:var(--red)">
-         <b>Xung đột driver cần gỡ (${conflicts.length}):</b>
+    ? `<div class="note err">
+         <b>Xung đột driver cần xử lý (${conflicts.length}):</b>
          <ul style="margin:6px 0 10px;padding-left:18px">${creasons.map(r => `<li><b class="mono">${esc(r.pkg)}</b>: ${esc(r.why)}</li>`).join('')}</ul>
-         <button class="btn s r n" onclick="lteFixDw5821e()">🔧 Gỡ usb-modeswitch (Sửa lỗi nhận Dell DW5821e)</button>
+         <button class="btn s r n" onclick="lteFixDw5821e()">Khắc phục xung đột Dell DW5821e</button>
        </div>` : '';
 
   const missBox = !sc
-    ? '<span class="mute">Đang phân tích driver…</span>'
+    ? '<span class="mute">Đang kiểm tra driver…</span>'
     : (!miss.length && !conflicts.length)
-      ? '<div class="item" style="border-color:var(--sig)"><b style="color:var(--sig)">✓ Đã cài đủ driver &amp; công cụ cho card 4G hiện tại (không có xung đột)!</b></div>'
-      : `${confBox}${miss.length ? `<div class="note">Phát hiện thiếu <b>${miss.length} gói</b> cho card 4G đang cắm. Hệ thống tự bổ sung thư viện <span class="mono">dl.eko.one.pl/openwrt-21.02/packages</span> để cài các gói như <b>sms-tool</b> (và tự đi qua Proxy/VPN sống nếu WAN chính mất mạng).</div>
-         <div class="tbl" style="margin-bottom:12px"><table><tr><th>Gói cần cài</th><th>Lý do</th></tr>
+      ? '<div class="note ok">Đã cài đủ driver và công cụ hỗ trợ cho card 4G hiện tại.</div>'
+      : `${confBox}${miss.length ? `<div class="note">Phát hiện còn thiếu <b>${miss.length} thành phần driver</b> cho card 4G đang cắm. Hệ thống tự động tải qua mạng chính hoặc qua Proxy/VPN dự phòng.</div>
+         <div class="tbl" style="margin-bottom:12px"><table><tr><th>Thành phần</th><th>Chức năng</th></tr>
            ${reasons.map(r => `<tr><td class="mono"><b>${esc(r.pkg)}</b></td><td class="mute" style="font-size:12.5px">${esc(r.why)}</td></tr>`).join('')}
          </table></div>
-         <button class="btn" onclick="lteInstall('auto')">⚡ Tự động ${conflicts.length ? 'gỡ xung đột &amp; ' : ''}cài ${miss.length} gói driver còn thiếu</button>` : ''}`;
+         <button class="btn" onclick="lteInstall('auto')">Tự động ${conflicts.length ? 'sửa xung đột &amp; ' : ''}cài ${miss.length} thành phần còn thiếu</button>` : ''}`;
 
   return `<div class="card">
-    <h2>Tự nhận diện Card 4G / 5G (USB &amp; M.2 / PCIe)
+    <h2>Tự nhận diện Card 4G / 5G
       <span class="row n" style="gap:6px">
-        ${sc && sc.has_dw5821e ? `<button class="btn s r n" onclick="lteFixDw5821e()">🔧 Gỡ usb-modeswitch (DW5821e)</button>` : `<button class="btn s g n" onclick="lteCtl('modeswitch')">Chuyển chế độ modem (usbmode)</button>`}
-        <button class="btn s n" onclick="lteScan()">Quét lại Card 4G</button>
+        ${sc && sc.has_dw5821e ? `<button class="btn s r n" onclick="lteFixDw5821e()">Sửa lỗi nhận DW5821e</button>` : `<button class="btn s g n" onclick="lteCtl('modeswitch')">Chuyển chế độ modem</button>`}
+        <button class="btn s n" onclick="lteScan()">Quét lại thiết bị</button>
       </span>
     </h2>
     <div id="lte-scan">${lteScanHTML()}</div>
   </div>
   <div class="card">
-    <h2>Chẩn đoán &amp; Cài đặt Driver còn thiếu <span class="tag b">eko.one.pl</span></h2>
+    <h2>Trạng thái Driver Card 4G</h2>
     ${missBox}
     <div class="sep"></div>
-    <label>Cài thủ công theo nhóm driver (tự hỗ trợ kho mở rộng <b>dl.eko.one.pl/openwrt-21.02/packages</b>)</label>
+    <label>Cài đặt bổ sung theo nhóm phần cứng</label>
     <div class="row" style="margin-bottom:10px">
-      <button class="btn g s n" onclick="lteInstall('all')">Cài tất cả</button>
+      <button class="btn g s n" onclick="lteInstall('all')">Cài đầy đủ</button>
       <button class="btn g s n" onclick="lteInstall('qmi')">QMI (Quectel/Sierra)</button>
       <button class="btn g s n" onclick="lteInstall('mbim')">MBIM (DW5821e/Fibocom/5G)</button>
-      <button class="btn g s n" onclick="lteInstall('rndis')">RNDIS/ECM/HiLink</button>
+      <button class="btn g s n" onclick="lteInstall('rndis')">RNDIS / HiLink</button>
       <button class="btn g s n" onclick="lteInstall('ncm')">NCM Huawei</button>
-      <button class="btn g s n" onclick="lteInstall('sms')">SMS &amp; AT (sms-tool · eko.one.pl)</button>
-      <button class="btn g s n" onclick="lteInstall('pcie')">M.2 / PCIe (MHI)</button>
-      <button class="btn g s n" onclick="lteInstall('serial')">3G/PPP</button>
-      <button class="btn g s n" onclick="lteInstall('iphone')">iPhone</button>
+      <button class="btn g s n" onclick="lteInstall('sms')">Công cụ SMS</button>
+      <button class="btn g s n" onclick="lteInstall('pcie')">M.2 / PCIe</button>
+      <button class="btn g s n" onclick="lteInstall('serial')">3G / PPP</button>
+      <button class="btn g s n" onclick="lteInstall('iphone')">iPhone USB</button>
     </div>
-    <pre id="lte-log" hidden></pre>
+    <div id="lte-inst-st" class="hint" hidden></div>
   </div>
   <div class="card">
-    <h2>Danh mục Card 4G / 5G phổ biến &amp; giao thức khuyến nghị</h2>
-    <div class="tbl"><table><tr><th>Card / USB 4G</th><th>Giao thức</th><th>Chọn</th><th>Ghi chú</th></tr>
+    <h2>Danh mục Card 4G / 5G tương thích</h2>
+    <div class="tbl"><table><tr><th>Thiết bị</th><th>Giao thức</th><th>Chọn</th><th>Ghi chú</th></tr>
       ${LTE_CATALOG.map(r => `<tr><td>${esc(r[0])}</td><td><span class="tag b">${esc(r[1])}</span></td><td class="mono">${esc(r[2])}</td><td class="mute" style="font-size:12.5px">${esc(r[3])}</td></tr>`).join('')}
     </table></div>
   </div>`;
@@ -338,7 +334,7 @@ function lteConfigHTML() {
     <div class="grid g3">
       <div><label>Loại kết nối</label><select id="lm" onchange="lteModeChg()">${LTE_MODES.map(m => `<option value="${m[0]}" ${m[0] == v.mode ? 'selected' : ''}>${m[1]}</option>`).join('')}</select></div>
       <div><label id="ldlab">${v.mode == 'dhcp' ? 'Giao diện mạng (usb0, eth1, wwan0…)' : 'Thiết bị (/dev/cdc-wdm0, /dev/ttyUSB0…)'}</label><input id="ld" list="ldl" value="${esc(v.device)}" placeholder="${v.mode == 'dhcp' ? 'usb0' : '/dev/cdc-wdm0'}"><datalist id="ldl">${lteDevList()}</datalist></div>
-      <div><label>Vai trò</label><select id="lrole"><option value="backup" ${v.role == 'backup' ? 'selected' : ''}>WAN dự phòng (metric 20, WAN cáp ưu tiên)</option><option value="primary" ${v.role == 'primary' ? 'selected' : ''}>WAN chính (4G ưu tiên hơn WAN cáp)</option></select></div>
+      <div><label>Vai trò</label><select id="lrole"><option value="backup" ${v.role == 'backup' ? 'selected' : ''}>WAN dự phòng (ưu tiên dây cáp)</option><option value="primary" ${v.role == 'primary' ? 'selected' : ''}>WAN chính (ưu tiên 4G)</option></select></div>
     </div>
     <div id="lte-apn" style="margin-top:12px"><div class="grid g3">
       <div><label>Chọn nhanh nhà mạng</label><select id="lap" onchange="if(this.value)$('#la').value=this.value">${APNS.map(a => `<option value="${a[1]}">${a[0]}${a[1] ? ' — ' + a[1] : ''}</option>`).join('')}</select></div>
@@ -349,24 +345,9 @@ function lteConfigHTML() {
       <div><label>Xác thực</label><select id="lau">${['none', 'pap', 'chap', 'both'].map(x => `<option ${x == v.auth ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
       <div><label>Kiểu IP</label><select id="lpd">${['ipv4', 'ipv4v6', 'ipv6'].map(x => `<option ${x == v.pdp ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
     </div></div>
-    <p class="hint" id="lte-hl" style="margin:10px 0">Chế độ RNDIS/HiLink: dongle tự quay số. Các ô APN/PIN dùng cho QMI / MBIM / NCM / 3G.</p>
-    <label class="chk"><input type="checkbox" id="lfo" ${v.fo ? 'checked' : ''}>Tự động chuyển sang 4G khi WAN cáp mất Internet (tự quay lại khi WAN cáp sống lại)</label>
+    <p class="hint" id="lte-hl" style="margin:10px 0">Chế độ RNDIS/HiLink tự động quay số. Các ô APN/PIN áp dụng cho QMI / MBIM / NCM / 3G.</p>
+    <label class="chk"><input type="checkbox" id="lfo" ${v.fo ? 'checked' : ''}>Tự động chuyển sang 4G khi WAN cáp mất Internet (tự quay lại khi cáp có mạng)</label>
     <div class="row" style="margin-top:6px"><button class="btn n" onclick="lteSave()">Lưu &amp; kết nối 4G</button><button class="btn r n" onclick="lteRemove()">Xóa cấu hình 4G</button></div>
-  </div>
-  <div class="card">
-    <h2>Lệnh AT chẩn đoán Card 4G (nâng cao)</h2>
-    <div class="row" style="margin-bottom:8px">
-      <input id="at_cmd" value="ATI" placeholder="Ví dụ: ATI, AT+CSQ, AT+CGSN, AT+QENG=&quot;servingcell&quot;">
-      <button class="btn n" onclick="lteAtSend()">Gửi AT</button>
-    </div>
-    <div class="row" style="margin-bottom:8px">
-      <button class="btn s g n" onclick="$('#at_cmd').value='ATI';lteAtSend()">ATI (Thông tin)</button>
-      <button class="btn s g n" onclick="$('#at_cmd').value='AT+CSQ';lteAtSend()">AT+CSQ (Sóng)</button>
-      <button class="btn s g n" onclick="$('#at_cmd').value='AT+CGSN';lteAtSend()">AT+CGSN (IMEI)</button>
-      <button class="btn s g n" onclick="$('#at_cmd').value='AT+CPIN?';lteAtSend()">AT+CPIN? (SIM)</button>
-      <button class="btn s g n" onclick="$('#at_cmd').value='AT+QENG=&quot;servingcell&quot;';lteAtSend()">AT+QENG (Cell/Band)</button>
-    </div>
-    <pre id="at_out" ${LTE.atOut ? '' : 'hidden'}>${esc(LTE.atOut)}</pre>
   </div>`;
 }
 
@@ -381,7 +362,7 @@ function lteModeChg() {
   l.textContent = dhcp ? 'Giao diện mạng (usb0, eth1, wwan0…)' : 'Thiết bị (/dev/cdc-wdm0, /dev/ttyUSB0…)';
   $('#ld').placeholder = dhcp ? 'usb0' : (m == '3g' ? '/dev/ttyUSB0' : '/dev/cdc-wdm0');
   const apnBox = $('#lte-apn');
-  if (apnBox) apnBox.style.opacity = dhcp ? .4 : 1;
+  if (apnBox) apnBox.style.opacity = dhcp ? .45 : 1;
 }
 
 function lteScanHTML() {
@@ -389,29 +370,20 @@ function lteScanHTML() {
   if (!sc) return '<span class="mute">Đang quét thiết bị…</span>';
   let h = '';
   if (!sc.devices.length) {
-    h += '<div class="note">Chưa phát hiện Card/USB 4G nào. Hãy kiểm tra khe cắm USB/M.2, chờ 10 giây rồi bấm "Quét lại Card 4G" hoặc bấm cài driver bên dưới.</div>';
+    h += '<div class="note info">Chưa phát hiện Card/USB 4G nào. Kiểm tra khe cắm, chờ 10 giây rồi bấm "Quét lại thiết bị".</div>';
   } else {
-    h += `<div class="tbl"><table><tr><th>Bus / ID</th><th>Hãng</th><th>Thiết bị nhận diện</th><th>Driver</th><th>Trạng thái</th></tr>
+    h += `<div class="tbl"><table><tr><th>ID</th><th>Hãng</th><th>Thiết bị nhận diện</th><th>Trạng thái</th></tr>
       ${sc.devices.map(d => `<tr>
-        <td class="mono">${esc(d.vid)}:${esc(d.pid)}<div class="mute" style="font-size:10.5px">${esc(d.bus)}</div></td>
+        <td class="mono">${esc(d.vid)}:${esc(d.pid)}</td>
         <td>${esc(d.vendor)}</td>
-        <td><b>${esc(d.hint || d.prod || d.mfr || '—')}</b>${d.hint && d.prod ? `<div class="mute" style="font-size:11px">${esc(d.prod)}</div>` : ''}</td>
-        <td class="mono mute">${esc((d.drivers || []).join(', ') || '—')}</td>
-        <td>${d.cdrom ? '<span class="tag a">Chế độ ổ đĩa ảo → bấm usbmode</span>' : d.nodriver ? '<span class="tag r">Thiếu driver</span>' : d.modem ? '<span class="tag g">Card 4G/5G</span>' : '<span class="tag">USB khác</span>'}</td>
+        <td><b>${esc(d.hint || d.prod || d.mfr || '—')}</b>${d.hint && d.prod ? `<div class="mute" style="font-size:11.5px">${esc(d.prod)}</div>` : ''}</td>
+        <td>${d.cdrom ? '<span class="tag a">Chế độ ổ đĩa ảo</span>' : d.nodriver ? '<span class="tag r">Thiếu driver</span>' : d.modem ? '<span class="tag g">Card 4G/5G</span>' : '<span class="tag">USB khác</span>'}</td>
       </tr>`).join('')}
     </table></div>`;
   }
-  const parts = [];
-  if ((sc.nets || []).length) parts.push('Giao diện mạng 4G: ' + sc.nets.map(n => `<span class="tag b">${esc(n.name)} · ${esc(n.driver || '?')} · ${esc(n.state)}</span>`).join(' '));
-  if ((sc.wdm || []).length) parts.push('Cổng điều khiển QMI/MBIM: ' + sc.wdm.map(w => `<span class="tag b">${esc(w.dev)} · ${esc(w.driver || '?')}</span>`).join(' '));
-  if ((sc.wwan || []).length) parts.push('Cổng M.2 WWAN: ' + sc.wwan.map(w => `<span class="tag b">${esc(w)}</span>`).join(' '));
-  if ((sc.serial || []).length) parts.push('Cổng Serial / AT: ' + sc.serial.map(x => `<span class="tag b">${esc(x)}</span>`).join(' '));
-  if (parts.length) h += `<div style="margin-top:12px;display:grid;gap:8px">${parts.map(p => `<div>${p}</div>`).join('')}</div>`;
   if ((sc.suggest || []).length) {
-    h += `<div style="margin-top:14px"><label>Gợi ý cấu hình nhanh (bấm để tự điền vào tab Cấu hình)</label><div class="row">${sc.suggest.map((x, i) => `<button class="btn a s n" onclick="lteUse(${i})" title="${esc(x.why)}">${esc(x.mode.toUpperCase())} · ${esc(x.device)}</button>`).join('')}</div><div class="mute" style="font-size:12px;margin-top:6px">${esc(sc.suggest[0].why)}</div></div>`;
+    h += `<div style="margin-top:14px"><label>Gợi ý cấu hình nhanh (bấm để tự điền)</label><div class="row">${sc.suggest.map((x, i) => `<button class="btn a s n" onclick="lteUse(${i})" title="${esc(x.why)}">${esc(x.mode.toUpperCase())} · ${esc(x.device)}</button>`).join('')}</div><div class="mute" style="font-size:12px;margin-top:6px">${esc(sc.suggest[0].why)}</div></div>`;
   }
-  const missTools = Object.entries(sc.tools || {}).filter(([, v]) => !v).map(([k]) => k);
-  if (missTools.length) h += `<p class="hint" style="margin:12px 0 0">Công cụ chưa cài: <span class="mono">${esc(missTools.join(', '))}</span></p>`;
   return h;
 }
 
@@ -421,7 +393,7 @@ function lteUse(i) {
   LTE.tab = 'config';
   render();
   lteModeChg();
-  toast('Đã điền gợi ý: ' + x.mode.toUpperCase() + ' · ' + x.device);
+  toast('Đã điền cấu hình gợi ý: ' + x.mode.toUpperCase());
 }
 
 async function lteScan() {
@@ -465,33 +437,31 @@ async function lteInit() {
 function lteConnBoxHTML(r) {
   const cs = LTE.connState;
   if (cs) {
-    const col = cs.status === 'ok' ? 'var(--sig)' : (cs.status === 'err' ? 'var(--red)' : 'var(--amb)');
+    const cls = cs.status === 'ok' ? 'ok' : (cs.status === 'err' ? 'err' : '');
     const title = cs.status === 'ok'
-      ? `✓ Đã kết nối 4G thành công${cs.ip ? ' · IP: ' + cs.ip : ''}`
+      ? `Đã kết nối 4G thành công${cs.ip ? ' · IP: ' + cs.ip : ''}`
       : (cs.status === 'err'
-        ? `❌ Không kết nối được 4G: ${cs.reason || 'Hết thời gian chờ (32 giây) mà 4G vẫn chưa lên mạng'}`
-        : `⏳ Đang kết nối 4G… (${cs.elapsed || 0}s / 32s)`);
-    return `<div id="lte-conn-box" class="note" style="border-color:${col};color:${col};margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:${cs.log ? '8px' : '0'}">
+        ? `Không kết nối được 4G: ${cs.reason || 'Quá thời gian chờ mà 4G chưa lên mạng'}`
+        : `Đang kết nối 4G… (${cs.elapsed || 0}s / 32s)`);
+    return `<div id="lte-conn-box" class="note ${cls}" style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <b>${esc(title)}</b>
         <span class="row n" style="gap:6px">
-          ${cs.status === 'err' ? `<button class="btn s a n" onclick="lteFixConn()">🔧 Sửa lỗi 4G &amp; SMS</button><button class="btn s b n" onclick="lteDiag()">🩺 Chẩn đoán sâu</button>` : ''}
+          ${cs.status === 'err' ? `<button class="btn s a n" onclick="lteFixConn()">Sửa lỗi 4G &amp; SMS</button><button class="btn s b n" onclick="lteDiag()">Kiểm tra nhanh</button>` : ''}
           ${cs.status !== 'connecting' ? `<button class="btn s g n" onclick="LTE.connState=null;if(page==='lte')render()">Ẩn</button>` : ''}
         </span>
       </div>
-      ${cs.log ? `<pre style="margin:0;max-height:200px;color:var(--text)">${esc(cs.log)}</pre>` : ''}
     </div>`;
   }
-  if (r && r.configured && !r.up && (r.conn_reason || r.conn_log)) {
-    return `<div id="lte-conn-box" class="note" style="border-color:var(--red);color:var(--red);margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:${r.conn_log ? '8px' : '0'}">
-        <b>❌ Lý do 4G chưa kết nối: ${esc(r.conn_reason || 'Chưa nhận được kết nối từ nhà mạng (xem log bên dưới)')}</b>
+  if (r && r.configured && !r.up && r.conn_reason) {
+    return `<div id="lte-conn-box" class="note err" style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <b>4G chưa kết nối: ${esc(r.conn_reason)}</b>
         <span class="row n" style="gap:6px">
-          <button class="btn s a n" onclick="lteFixConn()">🔧 Sửa lỗi 4G &amp; SMS</button>
-          <button class="btn s b n" onclick="lteDiag()">🩺 Chẩn đoán sâu</button>
+          <button class="btn s a n" onclick="lteFixConn()">Sửa lỗi 4G &amp; SMS</button>
+          <button class="btn s b n" onclick="lteDiag()">Kiểm tra nhanh</button>
         </span>
       </div>
-      ${r.conn_log ? `<pre style="margin:0;max-height:180px;color:var(--text)">${esc(r.conn_log)}</pre>` : ''}
     </div>`;
   }
   return '';
@@ -500,7 +470,7 @@ function lteConnBoxHTML(r) {
 function lteWatchConn(maxSec = 32) {
   if (LTE.connWatch) { clearInterval(LTE.connWatch); LTE.connWatch = null; }
   const startTs = Date.now();
-  LTE.connState = { status: 'connecting', elapsed: 0, reason: '', log: 'Đang gửi lệnh kết nối 4G tới OpenWrt (netifd)…', ip: '' };
+  LTE.connState = { status: 'connecting', elapsed: 0, reason: '', ip: '' };
   if (page === 'lte') render();
 
   const stop = () => {
@@ -515,24 +485,23 @@ function lteWatchConn(maxSec = 32) {
 
     if (r.up) {
       stop();
-      LTE.connState = { status: 'ok', elapsed: sec, reason: '', log: r.log || '', ip: r.ip || '' };
+      LTE.connState = { status: 'ok', elapsed: sec, reason: '', ip: r.ip || '' };
       toast('Đã kết nối 4G thành công' + (r.ip ? ` (${r.ip})` : ''));
       await lteStatus();
       return;
     }
 
-    // Chờ tối thiểu 10 giây và đợi netifd hết trạng thái pending trước khi kết luận lỗi (tránh bắt nhầm lỗi NO_DEVICE cũ!)
     const fatalNow = r.failed && !r.pending && sec >= 10;
     if (fatalNow || sec >= maxSec) {
       stop();
-      const reason = r.reason || (r.errors && r.errors.length ? `Lỗi hệ thống: ${r.errors.join(', ')}` : 'Quá thời gian chờ mà 4G không lên mạng (kiểm tra APN, SIM, sóng hoặc log bên dưới)');
-      LTE.connState = { status: 'err', elapsed: sec, reason, log: r.log || '(chưa thấy dòng log wwan/mbim/qmi nào trong logread)', ip: '' };
+      const reason = r.reason || (r.errors && r.errors.length ? `Lỗi kết nối: ${r.errors.join(', ')}` : 'Quá thời gian chờ mà 4G chưa lên mạng (hãy kiểm tra APN, SIM và sóng)');
+      LTE.connState = { status: 'err', elapsed: sec, reason, ip: '' };
       toast('Không kết nối được 4G: ' + reason.slice(0, 110), true);
       await lteStatus();
       return;
     }
 
-    LTE.connState = { status: 'connecting', elapsed: sec, reason: r.reason || '', log: r.log || 'Đang chờ modem phản hồi…', ip: '' };
+    LTE.connState = { status: 'connecting', elapsed: sec, reason: r.reason || '', ip: '' };
     const box = $('#lte-conn-box');
     if (box) box.outerHTML = lteConnBoxHTML(LTE.st);
     else if (page === 'lte' && LTE.tab === 'overview') render();
@@ -576,21 +545,21 @@ async function lteRemove() {
 }
 
 async function lteInstall(kind) {
-  if (LTE.installing) return toast('Đang cài đặt driver, hãy chờ…', true);
+  if (LTE.installing) return toast('Đang cài đặt driver, vui lòng chờ…', true);
   const r = await go('lte_install', { kind }, { reload: false });
   if (!r || !r.ok) return;
   if (r.msg && r.msg.includes('đã được cài đầy đủ')) return;
   LTE.installing = true;
-  const pr = $('#lte-log');
-  if (pr) { pr.hidden = false; pr.textContent = 'Đang tải & cài đặt…'; }
+  const st = $('#lte-inst-st');
+  if (st) { st.hidden = false; st.textContent = 'Đang tải và cài đặt driver 4G, vui lòng chờ trong giây lát…'; }
   while (LTE.installing && page === 'lte') {
     await new Promise(x => setTimeout(x, 3000));
     const l = await call('/api/do', { a: 'lte_log' }).catch(() => null);
-    const e = $('#lte-log'); if (!e) break;
-    if (l && l.out) { e.hidden = false; e.textContent = l.out.replace(/__DONE__/, '— HOÀN TẤT —'); e.scrollTop = e.scrollHeight; }
     if (l && l.done) {
       LTE.installing = false;
-      toast('Cài driver xong! Đang quét lại Card 4G…');
+      const st2 = $('#lte-inst-st');
+      if (st2) { st2.hidden = false; st2.textContent = 'Đã hoàn tất cài đặt driver.'; }
+      toast('Cài đặt driver hoàn tất! Đang quét lại Card 4G…');
       await lteScan();
     }
   }
@@ -638,7 +607,7 @@ async function lteDiag() {
   const r = await call('/api/do', { a: 'lte_diag' }).catch(() => null);
   LTE.diagBusy = false;
   if (r && r.ok) LTE.diag = r;
-  else toast((r && r.error) || 'Không chẩn đoán được Card 4G', true);
+  else toast((r && r.error) || 'Không kiểm tra được Card 4G', true);
   if (page === 'lte') render();
 }
 
@@ -692,20 +661,8 @@ async function lteNetMode(mode) {
 }
 
 async function lteFixDw5821e() {
-  const r = await go('lte_fix_dw5821e', {}, { ask: 'Gỡ gói usb-modeswitch để Card Dell DW5821e nhận đúng cổng MBIM/QMI & AT?', reload: false });
+  const r = await go('lte_fix_dw5821e', {}, { ask: 'Khắc phục xung đột driver để Card Dell DW5821e nhận đúng cổng kết nối?', reload: false });
   if (r && r.ok) {
     setTimeout(lteRefreshAll, 3000);
-  }
-}
-
-async function lteAtSend() {
-  const cmd = val('at_cmd');
-  if (!cmd) return toast('Nhập lệnh AT', true);
-  const r = await call('/api/do', { a: 'lte_at', cmd }).catch(() => null);
-  if (r && r.ok) {
-    LTE.atOut = `[${r.port}] > ${cmd}\n${r.out}`;
-    const el = $('#at_out'); if (el) { el.hidden = false; el.textContent = LTE.atOut; }
-  } else {
-    toast((r && r.error) || 'Không gửi được lệnh AT', true);
   }
 }

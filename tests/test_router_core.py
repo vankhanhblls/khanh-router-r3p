@@ -1244,7 +1244,7 @@ class TestRouterModularIsolation(unittest.TestCase):
         c2 = xm.build_proxy_config(p2, pt, {"dns_mode": "exit"}, False, compat_tier=2)
         self.assertNotIn('fakedns', c2)  # tier 2 vẫn giữ định tuyến DNS qua out_px2 không cần fakedns
 
-        # 3. Khi thiếu xray-core -> act_rule() báo rõ "Chưa cài gói xray-core"
+        # 3. Khi thiếu xray-core -> act_rule() báo rõ lỗi chi tiết
         xm._XRAY_CAP.update(bin=None, use_run=None)
         with patch.object(xm, 'xray_bin', return_value=''), \
              patch.object(fw, 'run_batch', return_value=0), \
@@ -1259,7 +1259,7 @@ class TestRouterModularIsolation(unittest.TestCase):
              patch.object(xm, '_find_all_managed_pids', return_value={}):
             r = eng.act_rule({"mac": "AA:AA:AA:AA:AA:01", "ip": "192.168.1.101", "use_proxy": True, "proxy_id": "px2", "webrtc": False})
             self.assertFalse(r['ok'])
-            self.assertIn('xray-core', r['error'])
+            self.assertIn('Proxy/VPN', r['error'])
 
         # 4. Đảm bảo file tạm truyền vào `xray -test` LUÔN có đuôi `.json` (tránh lỗi Xray 1.7.5: "Failed to get format of ...json.new")
         tested_paths = []
@@ -1271,6 +1271,70 @@ class TestRouterModularIsolation(unittest.TestCase):
             self.assertTrue(tested_paths)
             for tp in tested_paths:
                 self.assertTrue(tp.endswith('.json'), f'Temp Xray config MUST end with .json, got: {tp}')
+
+    def test_25_low_ping_optimizations_and_whitelabel_branding(self):
+        """Kiểm tra tối ưu giảm ping Proxy/VPN & thương hiệu ROM độc lập v10.0.0:
+        1. `build_outbound()` luôn bật `tcpNoDelay: True` và `tcpKeepAliveInterval: 30`.
+        2. `_optimal_gogc()` chọn GOGC=80 trên router RAM >= 240MB (như Xiaomi R3P 512MB) để giảm khựng GC trên MIPS.
+        3. `_measure_edge_rtt_ms()` đo độ trễ TTFB thực tế tới edge gần nhất (Cloudflare/Google 204), không cộng overhead fork+exec & ip-api châu Âu.
+        4. `sync_iptables()` có luật `PROXY_MSS` `TCPMSS --clamp-mss-to-pmtu` tránh phân mảnh gói trên 4G MBIM.
+        5. Giao diện người dùng (`templates/index.html`, `static/js/*.js`) sạch 100%: không còn chữ `openwrt`, `github`, `luci`, `eko.one.pl`, `opkg`.
+        """
+        import io
+        import pathlib
+        import re
+        import proxy.firewall as fw
+        import proxy.parser as parser
+        import proxy.smart_egress as se
+        import proxy.xray_mgr as xm
+        import network.system_info as si
+
+        # 1. TCP NoDelay & KeepAlive trên mọi outbound
+        for p in (
+            {"type": "vless", "ip": "1.1.1.1", "port": "443", "uuid": "11111111-1111-1111-1111-111111111111"},
+            {"type": "socks5", "ip": "2.2.2.2", "port": "1080"},
+        ):
+            ob = parser.build_outbound(p, 'out_test')
+            so = ob['streamSettings']['sockopt']
+            self.assertTrue(so.get('tcpNoDelay'))
+            self.assertEqual(so.get('tcpKeepAliveInterval'), 30)
+
+        # 2. Adaptive GOGC cho router 512MB RAM (Xiaomi R3P)
+        with patch('builtins.open', return_value=io.StringIO('MemTotal:         512000 kB\n')):
+            self.assertEqual(xm._optimal_gogc(), '80')
+        with patch('builtins.open', return_value=io.StringIO('MemTotal:          64000 kB\n')):
+            self.assertEqual(xm._optimal_gogc(), '20')
+
+        # 3. Đo ping thực tế bằng curl time_starttransfer tới edge 204
+        with patch.object(se, 'run', return_value='204 0.048'):
+            self.assertEqual(se._measure_edge_rtt_ms(['-x', 'http://127.0.0.1:38888']), 48)
+
+        # 4. MSS clamping cho 4G MBIM trong sync_iptables()
+        self._seed_data()
+        from core.store import load_proxy_data
+        cmds_ran = []
+        with patch.object(fw, 'run_batch', side_effect=lambda cmds: cmds_ran.extend(cmds) or 0), \
+             patch.object(fw, 'run_cmd', return_value=''), \
+             patch.object(si, 'all_seen_devices', return_value=[]), \
+             patch.object(si, 'get_leases', return_value=[]), \
+             patch.object(si, 'lan_net', return_value=('192.168.5', '192.168.5.1')), \
+             patch.object(si, 'has_tproxy', return_value=False), \
+             patch.object(si, 'has_ipset', return_value=False), \
+             patch.object(si, 'has_ipt_ext', return_value=True), \
+             patch('network.wifi.get_virtual_wifis', return_value=[]):
+            fw.sync_iptables(load_proxy_data(), {'px1': {'web': 10002, 'dns': 10003, 'udp': 20001}}, {'px1'})
+        joined_ipt = '\n'.join(cmds_ran)
+        self.assertIn('PROXY_MSS', joined_ipt)
+        self.assertIn('--clamp-mss-to-pmtu', joined_ipt)
+
+        # 5. Kiểm tra 100% white-label trong frontend (zero openwrt/github/luci/eko.one.pl/opkg)
+        ui_files = [pathlib.Path(ROOT, 'templates', 'index.html')] + sorted(pathlib.Path(ROOT, 'static', 'js').glob('*.js'))
+        forbidden = re.compile(r'openwrt|github|luci|eko\.one\.pl|\bopkg\b', re.I)
+        for uf in ui_files:
+            txt = uf.read_text(encoding='utf-8')
+            m = forbidden.search(txt)
+            if m:
+                self.fail(f'Phát hiện từ không hợp lệ {m.group(0)!r} trong {uf.name}')
 
 
 if __name__ == '__main__':
