@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080d0c">
+<title>KHANH ROUTER OS</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233df5a0'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='18' font-weight='800' text-anchor='middle' fill='%23032015'%3EK%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/css/main.css?v=9.5.10">
+</head>
+<body>
+<div id="login">
+  <form onsubmit="return login(event)">
+    <div class="logo">K</div>
+    <h1 id="lh1">KHANH ROUTER</h1>
+    <p class="mute" id="lhint" style="margin:0 0 18px">Đăng nhập để quản trị router</p>
+    
+    <div class="f"><label>Tên đăng nhập</label><input type="text" id="luser" autocomplete="username"></div>
+    <div class="f" id="f-phone" style="display:none"><label>Số điện thoại / Zalo</label><input type="tel" id="lphone" autocomplete="tel" inputmode="numeric" maxlength="10" placeholder="0xxxxxxxxx" oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)"></div>
+    <div class="f"><label>Mật khẩu</label>
+      <div style="position:relative">
+        <input type="password" id="lpw" autocomplete="current-password" style="padding-right:64px">
+        <button type="button" onclick="togglePw('lpw',this)" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--mute);cursor:pointer;padding:6px 8px">Hiện</button>
+      </div>
+    </div>
+    <div id="lblock" style="display:none;text-align:center;margin:4px 0 6px">
+      <div style="font-size:34px;line-height:1">🔒</div>
+      <p id="lblock-msg" style="margin:12px 0 6px;color:var(--red);font-weight:600"></p>
+      <p class="mute" id="lblock-sub" style="font-size:12px;margin:0 0 14px">Đang tự động kiểm tra bản quyền…</p>
+      <button type="button" class="btn b" style="width:100%" onclick="loginScreen(true)">Kiểm tra lại ngay</button>
+    </div>
+    <p id="lerr" style="display:none;margin:0 0 12px;padding:10px 12px;border:1px solid var(--red);border-radius:10px;color:var(--red);font-size:13px"></p>
+    
+    <button class="btn" id="lbtn" style="width:100%">Đăng nhập</button>
+    <div id="lic-box"></div>
+    <div id="setup-wifi" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+      <p class="mute" style="margin:0 0 8px;font-size:13px">Router chưa có Internet nên không đăng ký được? Hãy kết nối vào một Wi-Fi có sẵn để lấy mạng.</p>
+      <div id="sw-st" style="margin-bottom:8px"></div>
+      <button type="button" class="btn g" style="width:100%" onclick="swToggle()">📶 Kết nối Wi-Fi để có mạng</button>
+      <div id="sw-box" style="display:none;margin-top:12px">
+        <div class="row"><select id="sw-band"><option value="2g">2.4 GHz</option><option value="5g">5 GHz</option></select><button type="button" class="btn n" id="sw-scanbtn" onclick="swScan()">Quét Wi-Fi</button></div>
+        <div id="sw-cur" style="margin-top:10px"></div>
+        <div id="sw-list" style="margin-top:10px"></div>
+        <div id="sw-pick" style="display:none;margin-top:10px">
+          <label id="sw-pick-n">Wi-Fi</label>
+          <div style="position:relative"><input type="password" id="sw-pwd" autocomplete="off" placeholder="Mật khẩu Wi-Fi" style="padding-right:64px" onkeydown="if(event.key==='Enter'){event.preventDefault();swConnect()}">
+            <button type="button" onclick="togglePw('sw-pwd',this)" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--mute);cursor:pointer;padding:6px 8px">Hiện</button></div>
+          <button type="button" class="btn" id="sw-conbtn" style="width:100%;margin-top:10px" onclick="swConnect()">Kết nối</button>
+        </div>
+        <p class="hint">Sau khi bấm Kết nối, router khởi động lại mạng khoảng 10–40 giây. Nếu bạn đang dùng Wi-Fi của chính router này thì sẽ rớt tạm thời, hãy nối lại. Sau khi đăng nhập, kết nối này nằm ở mục Wi-Fi → Thu sóng Wi-Fi làm WAN ảo để sửa hoặc xóa.</p>
+      </div>
+    </div>
+    <p id="lforgot-link" style="text-align:center;margin:14px 0 0"><a href="#" onclick="forgotToggle(true);return false">Quên mật khẩu?</a></p>
+    <div id="forgot" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+      <p class="mute" style="margin:0 0 10px;font-size:13px">Bước 1: nhập số điện thoại đã đăng ký rồi bấm "Gửi yêu cầu". Bước 2: liên hệ Admin để nhận mã, nhập mã và mật khẩu mới.</p>
+      <div class="f"><label>Số điện thoại đã đăng ký</label><input type="tel" id="fphone" autocomplete="tel"></div>
+      <button type="button" class="btn b" style="width:100%;margin-bottom:12px" onclick="forgotReq()">Gửi yêu cầu</button>
+      <div class="f"><label>Mã đặt lại (do Admin cấp)</label><input type="text" id="fcode" autocomplete="off"></div>
+      <div class="f"><label>Mật khẩu mới</label><div style="position:relative"><input type="password" id="fpw" autocomplete="new-password" style="padding-right:64px"><button type="button" onclick="togglePw('fpw',this)" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--mute);cursor:pointer;padding:6px 8px">Hiện</button></div></div>
+      <button type="button" class="btn" style="width:100%" onclick="forgotVerify()">Đổi mật khẩu</button>
+      <p style="text-align:center;margin:12px 0 0"><a href="#" onclick="forgotToggle(false);return false">← Quay lại đăng nhập</a></p>
+    </div>
+    
+    <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); text-align: center;">
+      <p class="mute" style="font-size: 13px; margin: 0 0 12px;">Nhà phát triển: <b>Văn Khánh</b></p>
+      <div class="row" style="justify-content: center; gap: 12px;">
+        <a href="https://facebook.com/vankhanhdigital" target="_blank" class="btn b s" style="text-decoration: none; padding: 8px 16px;">Facebook</a>
+        <a href="https://zalo.me/0325456250" target="_blank" class="btn b s" style="text-decoration: none; padding: 8px 16px;">Zalo</a>
+      </div>
+    </div>
+  </form>
+</div>
+
+<div id="setup"><div class="box" id="setup-box"></div></div>
+<div id="modal" onclick="if(event.target===this)closeModal()"><div class="mbox" id="mbody"></div></div>
+<div id="sheet" onclick="if(event.target===this)closeSheet()"><div class="sb"><div class="grip"></div><div class="sg" id="sheet-grid"></div>
+  <div class="row" style="margin-top:12px"><button class="btn g" onclick="toggleTheme()">Đổi giao diện sáng / tối</button><button class="btn g" onclick="logout()">Đăng xuất</button></div></div></div>
+
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><div class="logo">K</div><div><b>KHANH ROUTER</b><small id="brand-ver">OS · OpenWrt</small></div></div>
+    <nav id="nav"></nav>
+    <div class="foot">
+      <small id="menu-clock"></small>
+      <button class="btn g s" onclick="toggleTheme()">◐ Sáng / Tối</button>
+      <button class="btn g s" onclick="logout()">Đăng xuất</button>
+    </div>
+  </aside>
+  <div class="content">
+    <div class="topbar">
+      <h1 id="title"></h1>
+      <div class="rt"><a class="pill up" id="updpill" style="display:none;cursor:pointer;text-decoration:none" onclick="setPage('sys')">Có bản mới</a><a class="pill" id="ltepill" style="display:none;cursor:pointer;text-decoration:none" onclick="setPage('lte')">4G</a><a class="pill" id="smspill" style="display:none;cursor:pointer;text-decoration:none" onclick="openLteSms()">✉ SMS</a><span class="pill xr" id="xrpill">Xray</span><span class="pill" id="wanpill">WAN</span></div>
+    </div>
+    <main class="page" id="view"></main>
+  </div>
+</div>
+<nav class="tabbar" id="tabs"></nav>
+<div id="toast"></div>
+
+<script src="/static/js/core.js?v=9.5.10"></script>
+<script src="/static/js/auth.js?v=9.5.10"></script>
+<script src="/static/js/views_proxy.js?v=9.5.10"></script>
+<script src="/static/js/views_clients.js?v=9.5.10"></script>
+<script src="/static/js/views_wifi.js?v=9.5.10"></script>
+<script src="/static/js/views_net.js?v=9.5.10"></script>
+<script src="/static/js/views_lte.js?v=9.5.10"></script>
+<script src="/static/js/views_sys.js?v=9.5.10"></script>
+</body>
+</html>

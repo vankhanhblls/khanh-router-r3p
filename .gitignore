@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+router_ui_data/
+rom/build/
+.env
+*.tmp
+*.bak
+*.log
+.DS_Store
+Thumbs.db
+*.rar
+*.zip
+code googlesheet.txt
+
