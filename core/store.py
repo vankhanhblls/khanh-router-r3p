@@ -176,6 +176,8 @@ def load_proxy_data():
             ("known_seeded", False),
             ("vsched", {}),
             ("port_slots", {}),
+            ("pppoe_multi", {}),
+            ("proxy_server", {}),
         ):
             d.setdefault(k, v)
         d['settings'] = {**json.loads(json.dumps(SETTINGS_DEF)), **d['settings']}
@@ -381,6 +383,14 @@ def sanitize_restore(d):
                 "end": sc['end'],
             }
     out['vsched'] = vs
+    try:
+        from network.pppoe_multi import normalize_pppoe_cfg
+        from proxy.server_mgr import normalize_server_cfg
+        out['pppoe_multi'] = normalize_pppoe_cfg(d.get('pppoe_multi')) if isinstance(d.get('pppoe_multi'), dict) else {}
+        out['proxy_server'] = normalize_server_cfg(d.get('proxy_server')) if isinstance(d.get('proxy_server'), dict) else {}
+    except Exception:
+        out['pppoe_multi'] = {}
+        out['proxy_server'] = {}
     out['known'] = {}
     out['known_seeded'] = False
     out['port_slots'] = {}

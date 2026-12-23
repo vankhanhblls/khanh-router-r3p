@@ -299,6 +299,17 @@ def act_wan(d):
     if pr == 'pppoe':
         uci('set', f"network.wan.username={d.get('user', '')}")
         uci('set', f"network.wan.password={d.get('pass', '')}")
+        # Đồng bộ tài khoản PPPoE sang cấu hình Proxy Server (chế độ đơn luồng)
+        try:
+            from network.pppoe_multi import normalize_pppoe_cfg
+            pd = load_proxy_data()
+            pc = normalize_pppoe_cfg(pd.get('pppoe_multi'))
+            pc['shared_user'] = str(d.get('user', '') or '').strip()
+            pc['shared_pass'] = str(d.get('pass', '') or '').strip()
+            pd['pppoe_multi'] = pc
+            save_proxy_data(pd)
+        except Exception:
+            pass
     if pr == 'static':
         if not all(IP_RE.match(d.get(k, '')) for k in ('ip', 'mask', 'gw')):
             return bad("IP / Netmask / Gateway không hợp lệ")

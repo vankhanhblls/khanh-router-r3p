@@ -8,6 +8,7 @@ const IC = {
   dev: '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>',
   wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>',
   vpn: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  srv: '<rect x="2" y="3" width="20" height="7" rx="1.5"/><rect x="2" y="14" width="20" height="7" rx="1.5"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>',
   route: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
   net: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   lte: '<path d="M4 20h2v-4H4zM9 20h2v-8H9zM14 20h2v-12h-2zM19 20h2V4h-2z"/>',
@@ -25,7 +26,7 @@ const IC = {
 };
 const ico = (n, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
 
-let PAGES = [['dash', 'dash', 'Tổng quan'], ['clients', 'dev', 'Thiết bị'], ['wifi', 'wifi', 'Wi-Fi'], ['proxy', 'vpn', 'Proxy & VPN'], ['route', 'route', 'Định tuyến'],
+let PAGES = [['dash', 'dash', 'Tổng quan'], ['clients', 'dev', 'Thiết bị'], ['wifi', 'wifi', 'Wi-Fi'], ['proxy', 'vpn', 'Proxy & VPN'], ['server', 'srv', 'Proxy Server'], ['route', 'route', 'Định tuyến'],
   ['net', 'net', 'Mạng'], ['lte', 'lte', 'Card 4G'], ['sys', 'sys', 'Hệ thống'], ['guide', 'help', 'Hướng dẫn']];
 const TAB_MAIN = ['dash', 'clients', 'wifi', 'proxy'];
 
@@ -298,8 +299,9 @@ async function load() {
 }
 function render() {
   if (!S) return;
-  $('#view').innerHTML = ({ dash: vDash, clients: vClients, wifi: vWifi, proxy: vProxy, route: vRoute, net: vNet, lte: vLte, sys: vSys, guide: vGuide })[page]();
+  $('#view').innerHTML = ({ dash: vDash, clients: vClients, wifi: vWifi, proxy: vProxy, server: vServer, route: vRoute, net: vNet, lte: vLte, sys: vSys, guide: vGuide })[page]();
   if (page == 'dash') drawAll();
+  if (page == 'server') psrvLoad();
   if (page == 'lte') lteInit();
   if (page == 'sys') updLoad();
   if (page == 'wifi') stnLoad();

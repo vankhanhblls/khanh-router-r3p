@@ -23,6 +23,7 @@ from network.lte import (
     act_lte_status,
     act_lte_ussd,
 )
+from network.pppoe_multi import act_pppoe_redial, act_pppoe_save
 from network.system_info import (
     act_block,
     act_cam_preset,
@@ -74,6 +75,12 @@ from proxy.engine import (
     reapply_later,
 )
 from proxy.rotation import act_dev_rot, act_dev_rot_now, act_policy_save, act_rotate_now
+from proxy.server_mgr import (
+    act_psrv_import_local,
+    act_psrv_save,
+    act_psrv_status,
+    act_psrv_toggle,
+)
 from proxy.xray_mgr import stop_all_proxy_instances
 from system.maintenance import (
     act_cron,
@@ -177,6 +184,13 @@ ACTIONS = {
     'rotate_now': act_rotate_now,
     'dev_rot': act_dev_rot,
     'dev_rot_now': act_dev_rot_now,
+    # Proxy / VPN Server & Multi-PPPoE
+    'pppoe_save': act_pppoe_save,
+    'pppoe_redial': act_pppoe_redial,
+    'psrv_status': act_psrv_status,
+    'psrv_save': act_psrv_save,
+    'psrv_toggle': act_psrv_toggle,
+    'psrv_import_local': act_psrv_import_local,
     # Card 4G / LTE / SMS / USSD / Modem
     'lte_scan': act_lte_scan,
     'lte_status': act_lte_status,

@@ -323,6 +323,23 @@ def lte_monitor_worker():
         time.sleep(25)
 
 
+def pppoe_server_worker():
+    """Tự động khởi chạy & đồng bộ Proxy/VPN Server + bảng định tuyến Multi-PPPoE khi IP PPPoE thay đổi."""
+    from proxy.server_mgr import apply_proxy_server
+
+    time.sleep(6)
+    while True:
+        try:
+            pd = load_proxy_data()
+            srv = pd.get('proxy_server') or {}
+            pp = pd.get('pppoe_multi') or {}
+            if srv.get('enabled') or (pp.get('enabled') and pp.get('mode') == 'multi'):
+                apply_proxy_server(force=False)
+        except Exception as e:
+            log('pppoe_server_worker lỗi:', repr(e))
+        time.sleep(20)
+
+
 def bg_apply():
     for i in range(3):
         try:
@@ -350,6 +367,7 @@ def start_all_workers():
         upd_worker,
         tailscale_worker,
         lte_monitor_worker,
+        pppoe_server_worker,
         bg_apply,
     ):
         threading.Thread(target=fn, daemon=True).start()

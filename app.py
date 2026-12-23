@@ -17,11 +17,12 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-VERSION = '10.0.0'
+VERSION = '11.0.0'
 CHANGELOG = (
-    "10.0.0: Giao diện Khanh Router OS hoàn toàn mới siêu nhẹ, tối ưu trải nghiệm người dùng, "
-    "loại bỏ toàn bộ mục kỹ thuật thừa, tối ưu độ trễ Proxy/VPN (TCP NoDelay, MSS clamp 4G, "
-    "adaptive GOGC cho R3P 512MB, đo ping thật qua edge) và hoàn thiện ROM độc lập Xiaomi R3P."
+    "11.0.0: Thêm Proxy/VPN Server tích hợp (SOCKS5/HTTP/VLESS/VMess) & quay đa luồng PPPoE (MACVLAN + Policy Routing, "
+    "tự sinh Link Cục bộ LAN và Link Công khai Public IP, tự mở cổng tường lửa & đổi IP từng luồng); "
+    "xóa hẳn 2 Wi-Fi gốc mặc định và phát sẵn bằng Wi-Fi ảo khi mới nạp ROM; "
+    "sửa triệt để lỗi không quét được sóng Wi-Fi ở màn hình đăng ký (tích hợp rpcd-mod-iwinfo/iwinfo/iw + fallback 3 tầng)."
 )
 
 from core.config import DATA_DIR  # noqa: E402

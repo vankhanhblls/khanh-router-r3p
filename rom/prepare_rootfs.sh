@@ -70,7 +70,7 @@ cat << EOF > "$OUT_DIR/etc/banner"
  | . \\|  _  |/ ___ \\| |\\  |  _  | |  _ <| |_| | |_| | | | | |___|  _ <
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_| |_| \\_\\\\___/ \\___/  |_| |_____|_| \\_\\
 
-  KHANH ROUTER OS v${VER:-10.0.0} — Xiaomi Mi Router 3 Pro (R3P)
+  KHANH ROUTER OS v${VER:-11.0.0} — Xiaomi Mi Router 3 Pro (R3P)
   Web UI: http://192.168.5.1  (Standalone Router OS)
  -----------------------------------------------------------------------
 EOF
@@ -92,37 +92,80 @@ uci add_list system.ntp.server='1.pool.ntp.org'
 uci add_list system.ntp.server='time.google.com'
 uci commit system
 
-# Bật sẵn Wi-Fi 2.4G & 5G khi mới nạp ROM để dễ truy cập ngay
-for r in radio0 radio1; do
-    if [ "$(uci -q get wireless.$r)" = "wifi-device" ]; then
-        uci set wireless.$r.disabled='0'
-        uci set wireless.$r.country='VN'
-    fi
-done
-if [ "$(uci -q get wireless.default_radio0)" = "wifi-iface" ]; then
-    uci set wireless.default_radio0.ssid='KhanhRouter_2G'
-    uci set wireless.default_radio0.encryption='psk2'
-    uci set wireless.default_radio0.key='12345678'
-fi
-if [ "$(uci -q get wireless.default_radio1)" = "wifi-iface" ]; then
-    uci set wireless.default_radio1.ssid='KhanhRouter_5G'
-    uci set wireless.default_radio1.encryption='psk2'
-    uci set wireless.default_radio1.key='12345678'
-fi
-uci commit wireless
-
 # Cấu hình IP LAN mặc định 192.168.5.1 + Tailscale interface & firewall LAN
 uci set network.lan.ipaddr='192.168.5.1'
 uci set network.lan.netmask='255.255.255.0'
 uci set network.tailscale=interface
 uci set network.tailscale.proto='none'
 uci set network.tailscale.device='tailscale0'
+
+# XÓA HẲN 2 Wi-Fi gốc mặc định (default_radio0/default_radio1) và tạo sẵn 2 Wi-Fi ảo độc lập!
+RADIO_2G='radio0'
+RADIO_5G='radio1'
+for r in radio0 radio1; do
+    if [ "$(uci -q get wireless.$r)" = "wifi-device" ]; then
+        uci set wireless.$r.disabled='0'
+        uci set wireless.$r.country='VN'
+        B=$(uci -q get wireless.$r.band)
+        H=$(uci -q get wireless.$r.hwmode)
+        [ "$B" = "2g" ] || [ "$H" = "11g" ] && RADIO_2G="$r"
+        [ "$B" = "5g" ] || [ "$H" = "11a" ] && RADIO_5G="$r"
+    fi
+done
+uci -q delete wireless.default_radio0
+uci -q delete wireless.default_radio1
+
+# Wi-Fi ảo 2.4GHz: KhanhRouter_2G (vlan1001 - 192.168.10.1/24)
+if [ "$(uci -q get wireless.$RADIO_2G)" = "wifi-device" ]; then
+    uci set network.vlan1001=interface
+    uci set network.vlan1001.type='bridge'
+    uci set network.vlan1001.proto='static'
+    uci set network.vlan1001.ipaddr='192.168.10.1'
+    uci set network.vlan1001.netmask='255.255.255.0'
+    uci set dhcp.vlan1001=dhcp
+    uci set dhcp.vlan1001.interface='vlan1001'
+    uci set dhcp.vlan1001.start='100'
+    uci set dhcp.vlan1001.limit='150'
+    uci set dhcp.vlan1001.leasetime='12h'
+    uci set wireless.vwifi1001=wifi-iface
+    uci set wireless.vwifi1001.device="$RADIO_2G"
+    uci set wireless.vwifi1001.mode='ap'
+    uci set wireless.vwifi1001.network='vlan1001'
+    uci set wireless.vwifi1001.ssid='KhanhRouter_2G'
+    uci set wireless.vwifi1001.encryption='psk2'
+    uci set wireless.vwifi1001.key='12345678'
+fi
+
+# Wi-Fi ảo 5GHz: KhanhRouter_5G (vlan1002 - 192.168.11.1/24)
+if [ "$(uci -q get wireless.$RADIO_5G)" = "wifi-device" ] && [ "$RADIO_5G" != "$RADIO_2G" ]; then
+    uci set network.vlan1002=interface
+    uci set network.vlan1002.type='bridge'
+    uci set network.vlan1002.proto='static'
+    uci set network.vlan1002.ipaddr='192.168.11.1'
+    uci set network.vlan1002.netmask='255.255.255.0'
+    uci set dhcp.vlan1002=dhcp
+    uci set dhcp.vlan1002.interface='vlan1002'
+    uci set dhcp.vlan1002.start='100'
+    uci set dhcp.vlan1002.limit='150'
+    uci set dhcp.vlan1002.leasetime='12h'
+    uci set wireless.vwifi1002=wifi-iface
+    uci set wireless.vwifi1002.device="$RADIO_5G"
+    uci set wireless.vwifi1002.mode='ap'
+    uci set wireless.vwifi1002.network='vlan1002'
+    uci set wireless.vwifi1002.ssid='KhanhRouter_5G'
+    uci set wireless.vwifi1002.encryption='psk2'
+    uci set wireless.vwifi1002.key='12345678'
+fi
 uci commit network
+uci commit dhcp
+uci commit wireless
 
 LAN_ZONE=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='lan'$/\1/p" | head -n1)
 [ -z "$LAN_ZONE" ] && LAN_ZONE='@zone[0]'
-uci del_list firewall.$LAN_ZONE.network='tailscale' >/dev/null 2>&1
-uci add_list firewall.$LAN_ZONE.network='tailscale'
+for ln in tailscale vlan1001 vlan1002; do
+    uci del_list firewall.$LAN_ZONE.network="$ln" >/dev/null 2>&1
+    uci add_list firewall.$LAN_ZONE.network="$ln"
+done
 
 WAN_ZONE=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n1)
 if [ -n "$WAN_ZONE" ]; then

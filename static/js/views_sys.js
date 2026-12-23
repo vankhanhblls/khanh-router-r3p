@@ -60,15 +60,20 @@ const GUIDE = [
 <li><b>Đo độ trễ chính xác:</b> bấm Test để kiểm tra trạng thái Live/Die, độ trễ thực tế tới máy chủ gần nhất, quốc gia, IP thoát và kiểm tra rò rỉ DNS ("KHỚP IP").</li>
 <li><b>Tự dò đường dự phòng:</b> khi mạng chính mất hoặc bị chặn, nút TCP ping và Test + DNS sẽ tự tìm Proxy/VPN đang sống trong kho để kiểm tra xuyên qua đó.</li>
 <li><b>Dự phòng:</b> gắn nhãn "+ Dự phòng" cho các máy chủ tốt để hệ thống tự chuyển đổi khi proxy chính gặp sự cố.</li></ul>`],
-['7. Định tuyến, DNS & chống rò rỉ', `<ul>
+['7. Proxy Server & Quay đa luồng PPPoE', `<ul>
+<li>Mục <b>Proxy Server</b> biến router thành máy chủ Proxy/VPN độc lập (hỗ trợ đồng thời <b>SOCKS5</b>, <b>HTTP Proxy</b>, <b>VLESS</b> và <b>VMess</b>).</li>
+<li><b>Quay đa luồng PPPoE:</b> hỗ trợ quay 1 luồng WAN chính hoặc quay song song nhiều luồng PPPoE (1–16 luồng) dùng chung 1 tài khoản hoặc tài khoản riêng từng luồng, mỗi luồng nhận một IP công khai riêng biệt.</li>
+<li><b>Tự sinh Link Cục bộ &amp; Link Công khai:</b> tự động tạo link LAN (192.168.5.1) và link Công khai (tự gắn IP Public của từng luồng PPPoE hoặc tên miền DDNS), hỗ trợ sao chép nhanh dạng URI hoặc <b>IP:Port:User:Pass</b> và nút <b>Đổi IP</b> từng luồng.</li>
+<li>Tự động mở đúng cổng trên tường lửa khi bật <b>Truy cập công khai từ Internet</b> và tự cập nhật lại cấu hình mỗi khi nhà mạng đổi IP PPPoE.</li></ul>`],
+['8. Định tuyến, DNS & chống rò rỉ', `<ul>
 <li><b>DNS theo IP thoát:</b> gửi thẳng tên miền qua máy chủ Proxy/VPN phân giải giúp DNS luôn khớp quốc gia với IP thoát.</li>
 <li><b>Chống rò rỉ IPv6 &amp; QUIC:</b> tự động khóa IPv6 và chặn QUIC (UDP 443) cho thiết bị đi qua proxy để đảm bảo không rò rỉ địa chỉ gốc.</li>
 <li><b>Đi thẳng (Camera / ứng dụng đặc biệt):</b> hỗ trợ danh sách tên miền, IP, cổng đi thẳng và bộ Preset Camera có sẵn (Dahua, Imou, EZVIZ, Hikvision, Tuya, XMEye).</li></ul>`],
-['8. Card 4G / 5G & SMS', `<ul>
+['9. Card 4G / 5G & SMS', `<ul>
 <li>Tự động nhận diện Card 4G/5G cắm cổng USB hoặc M.2 (Quectel, Sierra, Fibocom, Dell DW5821e, Huawei HiLink, SIMCom, ZTE...).</li>
 <li>Hiển thị trực quan vạch sóng, RSRP/SINR, băng tần, IMEI, IMSI, ICCID, nhà mạng và lưu lượng tiêu thụ.</li>
 <li>Hỗ trợ đọc/gửi/xóa tin nhắn SMS tiếng Việt, gửi mã USSD kiểm tra tài khoản, đổi IP 4G nhanh và tự động chuyển đổi dự phòng khi mất WAN cáp.</li></ul>`],
-['9. Hệ thống, sao lưu & cập nhật', `<ul>
+['10. Hệ thống, sao lưu & cập nhật', `<ul>
 <li><b>Đồng bộ giờ:</b> nên đồng bộ theo thiết bị ngay sau khi khởi động nếu không có mạng NTP.</li>
 <li><b>Sao lưu &amp; Khôi phục:</b> xuất toàn bộ cấu hình Proxy, thiết bị và cài đặt ra file .json để dự phòng.</li>
 <li><b>Cập nhật phần mềm:</b> kiểm tra và cập nhật trực tuyến với cơ chế sao lưu tự động và khôi phục bản cũ an toàn nếu cần.</li>

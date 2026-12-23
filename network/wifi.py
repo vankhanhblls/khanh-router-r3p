@@ -42,13 +42,14 @@ def get_virtual_wifis():
             if not nid.isdigit():
                 continue
             n = nw.get(f"vlan{nid}", {})
+            r2g = _radio_for_band('2g')
             v_wifis.append({
                 "id": nid,
                 "ssid": o.get('ssid', ''),
                 "key": o.get('key', ''),
                 "enc": o.get('encryption', 'psk2'),
                 "ip": n.get('ipaddr', ''),
-                "band": '2g' if o.get('device') == 'radio0' else '5g',
+                "band": '2g' if o.get('device') == r2g else '5g',
                 "hidden": o.get('hidden') == '1',
                 "disabled": o.get('disabled') == '1',
                 "isolate": o.get('isolate') == '1',
@@ -198,14 +199,197 @@ def get_wifi_wan():
     return None
 
 
+def _radio_for_band(band):
+    """Tự xác định đúng UCI radio (radio0/radio1) ứng với băng tần 2g/5g (không đoán mò cứng)."""
+    want = '5g' if str(band).lower() == '5g' else '2g'
+    wl = uci_dump('wireless')
+    found = []
+    for r in RADIOS:
+        o = wl.get(r)
+        if not o or o.get('.type') != 'wifi-device':
+            continue
+        found.append(r)
+        b = str(o.get('band', '')).lower()
+        hw = str(o.get('hwmode', '')).lower()
+        if want == '5g' and (b == '5g' or hw in ('11a', 'a') or str(o.get('channel', '')).isdigit() and int(o.get('channel')) > 14):
+            return r
+        if want == '2g' and (b == '2g' or hw in ('11g', '11b', 'g', 'b')):
+            return r
+    if want == '5g':
+        return 'radio1' if 'radio1' in found else (found[0] if found else 'radio1')
+    return 'radio0' if 'radio0' in found else (found[0] if found else 'radio0')
+
+
+def _ifaces_for_radio(radio):
+    """Lấy danh sách tên giao diện Linux thực (vd wlan0, wlan1, phy0-ap0) thuộc một radio."""
+    out = []
+    try:
+        st = json.loads(run_cmd("ubus call network.wireless status") or '{}')
+        r = st.get(radio) or {}
+        for i in r.get('interfaces', []):
+            ifn = i.get('ifname')
+            if ifn and re.match(r'^[\w.-]{1,15}$', ifn) and ifn not in out:
+                out.append(ifn)
+    except Exception:
+        pass
+    # Fallback đọc trực tiếp từ /sys/class/net (kể cả khi ubus chưa có)
+    idx = radio[-1] if radio and radio[-1].isdigit() else ''
+    try:
+        import glob
+        import os
+        for p in sorted(glob.glob('/sys/class/net/*/phy80211/name')):
+            ifn = p.split('/')[-3]
+            try:
+                phy = open(p).read().strip()
+            except Exception:
+                phy = ''
+            if idx and phy == f'phy{idx}' and ifn not in out:
+                out.append(ifn)
+        if not out and idx:
+            cand = f'wlan{idx}'
+            if os.path.exists(f'/sys/class/net/{cand}'):
+                out.append(cand)
+    except Exception:
+        pass
+    return out
+
+
+def _parse_iwinfo_scan(text):
+    """Phân tích đầu ra lệnh `iwinfo <dev> scan` thành danh sách AP chuẩn."""
+    aps = []
+    cur = None
+    for raw in (text or '').splitlines():
+        line = raw.strip()
+        if line.startswith('Cell '):
+            if cur and cur.get('ssid'):
+                aps.append(cur)
+            cur = {"ssid": "", "signal": -100, "channel": None, "enc": False}
+            continue
+        if cur is None:
+            continue
+        m = re.search(r'ESSID:\s*"(.*)"', line)
+        if m:
+            cur['ssid'] = m.group(1)
+            continue
+        m = re.search(r'Channel:\s*(\d+)', line)
+        if m:
+            cur['channel'] = int(m.group(1))
+        m = re.search(r'Signal:\s*(-?\d+)\s*dBm', line)
+        if m:
+            cur['signal'] = int(m.group(1))
+        if line.startswith('Encryption:'):
+            enc_v = line.split(':', 1)[1].strip().lower()
+            cur['enc'] = bool(enc_v and enc_v != 'none' and 'unknown' not in enc_v)
+    if cur and cur.get('ssid'):
+        aps.append(cur)
+    return aps
+
+
+def _parse_iw_scan(text):
+    """Phân tích đầu ra lệnh `iw dev <dev> scan` thành danh sách AP chuẩn."""
+    aps = []
+    cur = None
+    for raw in (text or '').splitlines():
+        if raw.startswith('BSS '):
+            if cur and cur.get('ssid'):
+                aps.append(cur)
+            cur = {"ssid": "", "signal": -100, "channel": None, "enc": False}
+            continue
+        if cur is None:
+            continue
+        s = raw.strip()
+        if s.startswith('SSID:'):
+            cur['ssid'] = s.split(':', 1)[1].strip()
+        elif s.startswith('signal:'):
+            m = re.search(r'(-?\d+(?:\.\d+)?)', s)
+            if m:
+                cur['signal'] = int(float(m.group(1)))
+        elif 'DS Parameter set: channel' in s:
+            m = re.search(r'channel\s+(\d+)', s)
+            if m:
+                cur['channel'] = int(m.group(1))
+        elif s.startswith('freq:') and not cur['channel']:
+            m = re.search(r'freq:\s*(\d+)', s)
+            if m:
+                f = int(m.group(1))
+                if 2412 <= f <= 2484:
+                    cur['channel'] = 14 if f == 2484 else (f - 2407) // 5
+                elif 5180 <= f <= 5885:
+                    cur['channel'] = (f - 5000) // 5
+        elif s.startswith(('RSN:', 'WPA:')) or ('Privacy' in s and s.startswith('capability:')):
+            cur['enc'] = True
+    if cur and cur.get('ssid'):
+        aps.append(cur)
+    return aps
+
+
+def _scan_aps_raw(radio):
+    """Quét sóng Wi-Fi theo 3 tầng dự phòng:
+    1. `ubus call iwinfo scan` (thử ifname thực rồi tới tên radio)
+    2. `iwinfo <ifname> scan` (chạy trực tiếp không cần rpcd-mod-iwinfo)
+    3. `iw dev <ifname> scan` (tự bật link interface nếu đang down)
+    """
+    ifaces = _ifaces_for_radio(radio)
+    targets = list(ifaces) + ([radio] if radio not in ifaces else [])
+
+    # Tầng 1: ubus iwinfo
+    for tgt in targets:
+        raw = run_cmd(f"ubus call iwinfo scan '{{\"device\":\"{tgt}\"}}'")
+        if not raw:
+            continue
+        try:
+            res = json.loads(raw)
+            rows = res.get('results')
+            if isinstance(rows, list) and rows:
+                out = []
+                for ap in rows:
+                    enc = ap.get('encryption') or {}
+                    out.append({
+                        "ssid": str(ap.get('ssid') or ''),
+                        "signal": int(ap['signal']) if isinstance(ap.get('signal'), (int, float)) else -100,
+                        "channel": ap.get('channel'),
+                        "enc": bool(enc.get('enabled')) if isinstance(enc, dict) else bool(enc),
+                    })
+                return out, ''
+        except Exception:
+            pass
+
+    # Tầng 2: iwinfo CLI
+    for tgt in targets:
+        raw = run_cmd(f"iwinfo {tgt} scan 2>/dev/null")
+        if raw and 'Cell ' in raw:
+            parsed = _parse_iwinfo_scan(raw)
+            if parsed:
+                return parsed, ''
+
+    # Tầng 3: iw dev <ifname> scan
+    scan_ifaces = ifaces or [f"wlan{radio[-1]}" if radio[-1].isdigit() else "wlan0"]
+    for ifn in scan_ifaces:
+        run_cmd(f"ip link set {ifn} up 2>/dev/null")
+        raw = run_cmd(f"iw dev {ifn} scan 2>/dev/null")
+        if not raw or 'BSS ' not in raw:
+            raw = run_cmd(f"iw dev {ifn} scan ap-force 2>/dev/null")
+        if raw and 'BSS ' in raw:
+            parsed = _parse_iw_scan(raw)
+            if parsed:
+                return parsed, ''
+
+    return [], 'Không tìm thấy sóng Wi-Fi xung quanh (hãy thử quét lại hoặc đổi băng tần)'
+
+
 def setup_radio_on(radio):
+    if radio in ('2g', '5g'):
+        radio = _radio_for_band(radio)
     if uci('get', f'wireless.{radio}') != 'wifi-device':
         return False
+    changed = False
     if uci('get', f'wireless.{radio}.disabled') == '1':
         uci('set', f'wireless.{radio}.disabled=0')
         uci('commit', 'wireless')
-        run_cmd("wifi reload")
-        time.sleep(6)
+        changed = True
+    if changed or not _ifaces_for_radio(radio):
+        run_cmd("wifi up 2>/dev/null || wifi reload 2>/dev/null")
+        time.sleep(4)
     return True
 
 
@@ -230,9 +414,31 @@ def act_wifi_stations(d):
         if not re.match(r'^[\w.-]{1,15}$', ifc['ifname']):
             continue
         try:
-            res = json.loads(run_cmd("ubus call iwinfo assoclist '%s'" % json.dumps({"device": ifc['ifname']}))).get('results', [])
+            res = json.loads(run_cmd("ubus call iwinfo assoclist '%s'" % json.dumps({"device": ifc['ifname']})) or '{}').get('results', [])
         except Exception:
             res = []
+        if not res:
+            # Fallback đọc trực tiếp từ `iw dev <ifname> station dump`
+            raw_st = run_cmd(f"iw dev {ifc['ifname']} station dump 2>/dev/null")
+            cur_s = None
+            for ln in raw_st.splitlines():
+                m = re.match(r'^Station\s+([0-9a-fA-F:]{17})', ln.strip())
+                if m:
+                    if cur_s:
+                        res.append(cur_s)
+                    cur_s = {"mac": m.group(1).upper(), "signal": None, "inactive": 0, "rx": {}, "tx": {}}
+                elif cur_s:
+                    ms = re.search(r'signal:\s*(-?\d+)', ln)
+                    if ms and cur_s['signal'] is None:
+                        cur_s['signal'] = int(ms.group(1))
+                    mr = re.search(r'rx bitrate:\s*([\d.]+)', ln)
+                    if mr:
+                        cur_s['rx'] = {"rate": int(float(mr.group(1)) * 1000)}
+                    mt = re.search(r'tx bitrate:\s*([\d.]+)', ln)
+                    if mt:
+                        cur_s['tx'] = {"rate": int(float(mt.group(1)) * 1000)}
+            if cur_s:
+                res.append(cur_s)
         for s in res:
             mac = str(s.get('mac', '')).upper()
             c = cur.get(mac, {})
@@ -297,14 +503,14 @@ def act_radio_save(d):
 
 
 def act_wifi_best(d):
-    radio = 'radio1' if d.get('band') == '5g' else 'radio0'
-    try:
-        res = json.loads(run_cmd(f"ubus call iwinfo scan '{{\"device\":\"{radio}\"}}'")).get('results', [])
-    except Exception as e:
-        return bad(f"Không quét được: {e}")
-    aps = [(int(a.get('channel') or 0), int(a.get('signal') or -100)) for a in res if a.get('channel')]
-    cands = [1, 6, 11] if radio == 'radio0' else [36, 40, 44, 48, 149, 153, 157, 161]
-    span = 5 if radio == 'radio0' else 2
+    band = '5g' if d.get('band') == '5g' else '2g'
+    radio = _radio_for_band(band)
+    rows, err = _scan_aps_raw(radio)
+    if not rows and err:
+        return bad(err)
+    aps = [(int(a.get('channel') or 0), int(a.get('signal') or -100)) for a in rows if a.get('channel')]
+    cands = [1, 6, 11] if band == '2g' else [36, 40, 44, 48, 149, 153, 157, 161]
+    span = 5 if band == '2g' else 2
     score = {}
     for c in cands:
         score[c] = sum(max(0, span - abs(ch - c)) * max(1, sg + 100) for ch, sg in aps)
@@ -320,23 +526,22 @@ def act_wifi_best(d):
 
 
 def act_wifi_scan(d):
-    radio = 'radio1' if d.get('band') == '5g' else 'radio0'
-    try:
-        res = json.loads(run_cmd(f"ubus call iwinfo scan '{{\"device\":\"{radio}\"}}'"))
-    except Exception as e:
-        return bad(f"Không thể quét Wi-Fi: {e}")
+    band = '5g' if d.get('band') == '5g' else '2g'
+    radio = _radio_for_band(band)
+    rows, err = _scan_aps_raw(radio)
+    if not rows and err:
+        return {"ok": True, "aps": [], "note": err}
     best = {}
-    for ap in res.get('results', []):
+    for ap in rows:
         ssid = str(ap.get('ssid') or '')
         if not ssid or len(ssid) > 32 or re.search(r'[\x00-\x1f\x7f]', ssid):
             continue
         sg = ap.get('signal')
         sg = int(sg) if isinstance(sg, (int, float)) else -100
-        enc = ap.get('encryption') or {}
         item = {
             "ssid": ssid, "signal": sg, "quality": max(0, min(100, 2 * (sg + 100))),
             "channel": ap.get('channel'),
-            "enc": bool(enc.get('enabled')) if isinstance(enc, dict) else bool(enc),
+            "enc": bool(ap.get('enc')),
         }
         if ssid not in best or sg > best[ssid]['signal']:
             best[ssid] = item
@@ -351,7 +556,7 @@ def act_vwifi_add(d):
         return bad("Mật khẩu tối thiểu 8 ký tự")
     nid = str(int(time.time()))[-4:]
     lan, wf = f"vlan{nid}", f"vwifi{nid}"
-    radio = 'radio0' if d.get('band') == '2g' else 'radio1'
+    radio = _radio_for_band('2g' if d.get('band') == '2g' else '5g')
     e = vwifi_sched_save(nid, d)
     if e:
         return e
@@ -495,7 +700,7 @@ def act_wifi_wan(d):
     ssid, pwd, band = str(d.get('ssid', '')).strip(), str(d.get('pwd', '')), d.get('band')
     if not ssid:
         return bad("Thiếu tên Wi-Fi")
-    radio = 'radio1' if band == '5g' else 'radio0'
+    radio = _radio_for_band('5g' if band == '5g' else '2g')
     uci('set', f'wireless.{radio}.channel=auto')
     for name, cfg in uci_dump('wireless').items():
         if cfg.get('.type') == 'wifi-iface' and cfg.get('network') == 'wwan':

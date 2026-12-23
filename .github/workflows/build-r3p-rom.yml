@@ -91,7 +91,7 @@ jobs:
           cd ib
           # Toàn bộ gói đã xác minh tồn tại 100% trong kho OpenWrt 21.02.7 (mipsel_24kc)
           # CHỦ ĐỘNG GỠ: luci, uhttpd, usb-modeswitch (fix Dell DW5821e)
-          CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra ip-full"
+          CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra ip-full rpcd-mod-iwinfo iwinfo iw kmod-macvlan"
           NET_PKGS="xray-core tailscale ipset kmod-ipt-ipset ip6tables-extra kmod-ip6tables-extra iptables-mod-tproxy"
           LTE_PKGS="kmod-usb-core kmod-usb2 kmod-usb3 usbutils kmod-usb-net kmod-usb-net-cdc-mbim umbim kmod-usb-net-qmi-wwan uqmi kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-huawei-cdc-ncm kmod-usb-serial kmod-usb-serial-option kmod-usb-serial-wwan comgt comgt-ncm"
           REMOVE_PKGS="-luci -luci-ssl -uhttpd -uhttpd-mod-ubus -usb-modeswitch"
@@ -117,6 +117,8 @@ jobs:
             usr/bin/python3 \
             usr/bin/curl \
             usr/bin/xray \
+            usr/bin/iwinfo \
+            usr/sbin/iw \
             usr/sbin/tailscale \
             sbin/umbim \
             sbin/uqmi \

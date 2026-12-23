@@ -1336,6 +1336,129 @@ class TestRouterModularIsolation(unittest.TestCase):
             if m:
                 self.fail(f'Phát hiện từ không hợp lệ {m.group(0)!r} trong {uf.name}')
 
+    def test_26_wifi_scan_fallback_virtual_wifi_and_multi_pppoe_proxy_server(self):
+        """Kiểm tra toàn bộ tính năng mới v11.0.0:
+        1. Quét Wi-Fi 3 tầng (khi ubus iwinfo vắng mặt -> fallback iwinfo CLI và iw dev scan hoạt động chính xác).
+        2. ROM script xóa hẳn `default_radio0`/`default_radio1` và tạo sẵn Wi-Fi ảo `vwifi1001`/`vwifi1002`.
+        3. Quay đa luồng PPPoE (`sync_pppoe_uci` tạo MACVLAN `pppoe_dev_1..2` + `pppoe_s1..2`, `sync_pppoe_policy_routes` tạo table 211/212).
+        4. Proxy/VPN Server tích hợp (SOCKS5/HTTP/VLESS/VMess) sinh đủ Link Cục bộ (LAN) & Link Công khai (Public IP),
+           nhận diện CGNAT, gắn `sendThrough` theo từng luồng PPPoE, mở đúng cổng firewall `KH_PSRV`, và đồng bộ vào Kho Proxy.
+        """
+        import pathlib
+        import network.wifi as wf
+        import network.pppoe_multi as pm
+        import proxy.server_mgr as sm
+        from core.store import load_proxy_data
+        from web.actions import ACTIONS
+
+        for act in ('pppoe_save', 'pppoe_redial', 'psrv_status', 'psrv_save', 'psrv_toggle', 'psrv_import_local'):
+            self.assertIn(act, ACTIONS)
+
+        # 1. Quét Wi-Fi 3 tầng: ubus lỗi -> fallback iw dev scan
+        sample_iw = (
+            "BSS aa:bb:cc:dd:ee:01(on wlan0)\n"
+            "\tfreq: 2437\n"
+            "\tsignal: -52.00 dBm\n"
+            "\tSSID: Viettel_Fiber\n"
+            "\tRSN:\t * Version: 1\n"
+            "BSS aa:bb:cc:dd:ee:02(on wlan0)\n"
+            "\tDS Parameter set: channel 11\n"
+            "\tsignal: -68.00 dBm\n"
+            "\tSSID: Cafe_Free\n"
+        )
+        with patch.object(wf, 'uci_dump', return_value={'radio0': {'.type': 'wifi-device', 'band': '2g'}}), \
+             patch.object(wf, '_ifaces_for_radio', return_value=['wlan0']), \
+             patch.object(wf, 'run_cmd', side_effect=lambda c: sample_iw if 'iw dev wlan0 scan' in c else ''):
+            res_scan = wf.act_wifi_scan({'band': '2g'})
+            self.assertTrue(res_scan['ok'])
+            self.assertEqual(len(res_scan['aps']), 2)
+            self.assertEqual(res_scan['aps'][0]['ssid'], 'Viettel_Fiber')
+            self.assertTrue(res_scan['aps'][0]['enc'])
+            self.assertEqual(res_scan['aps'][0]['channel'], 6)
+            self.assertEqual(res_scan['aps'][1]['ssid'], 'Cafe_Free')
+            self.assertFalse(res_scan['aps'][1]['enc'])
+
+        # 2. ROM prepare_rootfs.sh xóa hẳn 2 Wi-Fi gốc và phát sẵn bằng Wi-Fi ảo
+        prep_txt = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
+        self.assertIn('uci -q delete wireless.default_radio0', prep_txt)
+        self.assertIn('uci -q delete wireless.default_radio1', prep_txt)
+        self.assertIn('wireless.vwifi1001=wifi-iface', prep_txt)
+        self.assertIn('wireless.vwifi1002=wifi-iface', prep_txt)
+        self.assertIn('vlan1001', prep_txt)
+        self.assertIn('vlan1002', prep_txt)
+
+        # 3. Quay đa luồng PPPoE (MACVLAN + Policy Routing table 211/212)
+        self.assertTrue(pm.is_private_or_cgnat('100.64.10.2'))
+        self.assertTrue(pm.is_private_or_cgnat('192.168.1.5'))
+        self.assertFalse(pm.is_private_or_cgnat('113.190.45.12'))
+
+        uci_ops = []
+        with patch.object(pm, 'uci_dump', return_value={}), \
+             patch.object(pm, 'uci', side_effect=lambda *a: ("firewall.@zone[1].name='wan'" if a == ('show', 'firewall') else ('wan' if a == ('get', 'network.wan.device') else (uci_ops.append(a) or '')))), \
+             patch.object(pm, 'later'):
+            ok, msg = pm.sync_pppoe_uci({
+                "enabled": True, "mode": "multi", "shared_auth": True,
+                "shared_user": "ftth_khanh", "shared_pass": "secret123", "count": 2,
+            })
+            self.assertTrue(ok, msg)
+            joined_uci = ' '.join(f"{a[0]}:{a[1]}" for a in uci_ops if len(a) >= 2)
+            self.assertIn('network.pppoe_dev_1.type=macvlan', joined_uci)
+            self.assertIn('network.pppoe_dev_2.type=macvlan', joined_uci)
+            self.assertIn('network.pppoe_s1.proto=pppoe', joined_uci)
+            self.assertIn('network.pppoe_s2.proto=pppoe', joined_uci)
+
+        route_cmds = []
+        streams = [
+            {"id": 1, "iface": "pppoe_s1", "name": "PPPoE-1", "enabled": True, "up": True, "ip": "113.190.45.11", "gw": "113.190.45.1", "l3_device": "pppoe-pppoe_s1", "is_cgnat": False, "table": 211},
+            {"id": 2, "iface": "pppoe_s2", "name": "PPPoE-2", "enabled": True, "up": True, "ip": "113.190.45.22", "gw": "113.190.45.1", "l3_device": "pppoe-pppoe_s2", "is_cgnat": False, "table": 212},
+        ]
+        with patch.object(pm, 'run_batch', side_effect=lambda cmds: route_cmds.extend(cmds) or 0):
+            pm.sync_pppoe_policy_routes(streams)
+        rt_txt = '\n'.join(route_cmds)
+        self.assertIn('from 113.190.45.11/32 table 211 pref 211', rt_txt)
+        self.assertIn('from 113.190.45.22/32 table 212 pref 212', rt_txt)
+
+        # 4. Proxy / VPN Server: sinh Link Cục bộ & Công khai + Xray config gắn sendThrough + Firewall KH_PSRV + Import Kho Proxy
+        srv_cfg = sm.normalize_server_cfg({
+            "enabled": True, "protocols": ["socks5", "http", "vless", "vmess"],
+            "base_port": 10800, "user": "khanh", "pass": "Pass1234",
+            "uuid": "11111111-2222-3333-4444-555555555555", "public_access": True,
+        })
+        entries = sm.build_server_entries(srv_cfg, streams, lan_ip='192.168.5.1')
+        self.assertEqual(len(entries), 8)  # 2 luồng × 4 giao thức
+        e_s1_socks = entries[0]
+        self.assertEqual(e_s1_socks['port'], 10800)
+        self.assertIn('socks5://khanh:Pass1234@192.168.5.1:10800', e_s1_socks['local_link'])
+        self.assertIn('socks5://khanh:Pass1234@113.190.45.11:10800', e_s1_socks['public_link'])
+        self.assertEqual(e_s1_socks['public_short'], '113.190.45.11:10800:khanh:Pass1234')
+        e_s2_vless = next(x for x in entries if x['stream_id'] == 2 and x['proto'] == 'vless')
+        self.assertEqual(e_s2_vless['port'], 10812)
+        self.assertTrue(e_s2_vless['public_link'].startswith('vless://11111111-2222-3333-4444-555555555555@113.190.45.22:10812'))
+
+        xconf = sm.build_server_xray_config(entries, multi_mode=True)
+        self.assertEqual(len(xconf['inbounds']), 8)
+        ob_by_tag = {o['tag']: o for o in xconf['outbounds']}
+        self.assertEqual(ob_by_tag['out_s1']['sendThrough'], '113.190.45.11')
+        self.assertEqual(ob_by_tag['out_s2']['sendThrough'], '113.190.45.22')
+
+        fw_cmds = []
+        with patch.object(sm, 'run_batch', side_effect=lambda cmds: fw_cmds.extend(cmds) or 0):
+            sm.sync_server_firewall(srv_cfg, entries)
+        fw_txt = '\n'.join(fw_cmds)
+        self.assertIn('KH_PSRV', fw_txt)
+        self.assertIn('--dport 10800 -j ACCEPT', fw_txt)
+        self.assertIn('--dport 10812 -j ACCEPT', fw_txt)
+
+        # Đồng bộ vào Kho Proxy nội bộ
+        with patch.object(sm, 'load_server_cfg', return_value=srv_cfg), \
+             patch.object(sm, 'get_pppoe_streams_status', return_value=streams), \
+             patch.object(sm, 'lan_net', return_value=('192.168.5', '192.168.5.1')):
+            imp = sm.act_psrv_import_local({'proto': 'socks5'})
+            self.assertTrue(imp['ok'])
+            d = load_proxy_data()
+            srv_pxs = [p for p in d['proxies'] if p['id'].startswith('srv_')]
+            self.assertEqual(len(srv_pxs), 2)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

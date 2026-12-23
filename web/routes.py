@@ -541,7 +541,7 @@ def register_routes(app):
     def setup_wifi_scan():
         d = request.get_json(silent=True) or {}
         band = '5g' if d.get('band') == '5g' else '2g'
-        if not setup_radio_on('radio1' if band == '5g' else 'radio0'):
+        if not setup_radio_on(band):
             return jsonify(ok=False, error="Router không có băng tần này")
         r = act_wifi_scan({'band': band})
         if r.get('ok') and not r.get('aps'):
@@ -561,7 +561,7 @@ def register_routes(app):
             return jsonify(bad("Tên Wi-Fi không hợp lệ"))
         if pwd and not 8 <= len(pwd) <= 63:
             return jsonify(bad("Mật khẩu Wi-Fi phải từ 8 đến 63 ký tự"))
-        if not setup_radio_on('radio1' if band == '5g' else 'radio0'):
+        if not setup_radio_on(band):
             return jsonify(bad("Router không có băng tần này"))
         wifi_wan_purge()
         return jsonify(act_wifi_wan({'ssid': ssid, 'pwd': pwd, 'band': band}))
