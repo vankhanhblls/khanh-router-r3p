@@ -86,45 +86,19 @@ jobs:
           PY_VER="3.9"
           bash rom/prepare_rootfs.sh "$PWD" "$PWD/ib/files" "$PY_VER"
 
-      - name: Resolve available packages & build Xiaomi R3P ROM
+      - name: Build Xiaomi R3P ROM & verify embedded binaries
         run: |
           cd ib
-          # Cập nhật danh sách gói để lọc an toàn các gói có sẵn trên 21.02.7
-          ./staging_dir/host/bin/opkg -f repositories.conf --offline-root /tmp/opkg_check update || true
-
-          # Danh sách gói đầy đủ cho Khanh Router OS + Proxy/VPN + Tailscale + Card 4G (DW5821e/Quectel/Sierra/Huawei)
-          # CHỦ ĐỘNG GỠ: luci, uhttpd, usb-modeswitch (fix DW5821e)
+          # Toàn bộ gói đã xác minh tồn tại 100% trong kho OpenWrt 21.02.7 (mipsel_24kc)
+          # CHỦ ĐỘNG GỠ: luci, uhttpd, usb-modeswitch (fix Dell DW5821e)
           CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra ip-full"
-          OPT_PKGS="xray-core tailscale ipset kmod-ipt-ipset ip6tables-extra kmod-ip6tables-extra iptables-mod-tproxy kmod-nf-tproxy traceroute"
+          NET_PKGS="xray-core tailscale ipset kmod-ipt-ipset ip6tables-extra kmod-ip6tables-extra iptables-mod-tproxy"
           LTE_PKGS="kmod-usb-core kmod-usb2 kmod-usb3 usbutils kmod-usb-net kmod-usb-net-cdc-mbim umbim kmod-usb-net-qmi-wwan uqmi kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-huawei-cdc-ncm kmod-usb-serial kmod-usb-serial-option kmod-usb-serial-wwan comgt comgt-ncm"
           REMOVE_PKGS="-luci -luci-ssl -uhttpd -uhttpd-mod-ubus -usb-modeswitch"
 
-          ALL_WANT="$CORE_PKGS $OPT_PKGS $LTE_PKGS"
+          FINAL_PKGS="$CORE_PKGS $NET_PKGS $LTE_PKGS"
           if ls packages/sms-tool*.ipk >/dev/null 2>&1; then
-            ALL_WANT="$ALL_WANT sms-tool"
-          fi
-
-          # Lọc kiểm tra từng gói có tồn tại trong kho ImageBuilder để build không bao giờ lỗi vì 1 gói đổi tên
-          FINAL_PKGS=""
-          AVAIL=$(./staging_dir/host/bin/opkg -f repositories.conf --offline-root /tmp/opkg_check list 2>/dev/null | awk '{print $1}' | sort -u)
-          HAS_XRAY_PKG=""
-          for p in $ALL_WANT; do
-            if [ "$p" = "sms-tool" ] || echo "$AVAIL" | grep -qx "$p"; then
-              FINAL_PKGS="$FINAL_PKGS $p"
-              [ "$p" = "xray-core" ] && HAS_XRAY_PKG="1"
-            else
-              echo "::warning::Gói '$p' không có trong kho 21.02.7 — bỏ qua"
-            fi
-          done
-
-          # Dự phòng: nếu kho 21.02.7 không có gói xray-core thì tải trực tiếp binary Xray linux-mips32le vào /usr/bin/xray
-          if [ -z "$HAS_XRAY_PKG" ]; then
-            echo "==> Tải trực tiếp binary Xray-linux-mips32le.zip (dự phòng)..."
-            mkdir -p files/usr/bin
-            curl -fSL "https://github.com/XTLS/Xray-core/releases/download/v1.8.24/Xray-linux-mips32le.zip" -o /tmp/xray.zip
-            unzip -o /tmp/xray.zip xray -d files/usr/bin/
-            chmod 755 files/usr/bin/xray
-            rm -f /tmp/xray.zip
+            FINAL_PKGS="$FINAL_PKGS sms-tool"
           fi
 
           echo "=== FINAL PACKAGES ==="
@@ -135,6 +109,35 @@ jobs:
             PACKAGES="$FINAL_PKGS $REMOVE_PKGS" \
             FILES="files" \
             EXTRA_IMAGE_NAME="khanh-os"
+
+          # KIỂM TRA CỨNG: bảo đảm 100% thành phần cốt lõi thực sự có mặt trong rootfs của ROM!
+          ROOTFS=$(ls -d build_dir/target-*/root-ramips | head -n1)
+          echo "=== VERIFYING ROOTFS: $ROOTFS ==="
+          for req in \
+            usr/bin/python3 \
+            usr/bin/curl \
+            usr/bin/xray \
+            usr/sbin/tailscale \
+            sbin/umbim \
+            sbin/uqmi \
+            root/router_ui/app.py \
+            etc/init.d/khanh-router \
+            etc/rc.d/S99khanh-router \
+            usr/lib/python3.9/site-packages/flask/__init__.py \
+            usr/lib/python3.9/site-packages/waitress/__init__.py \
+            usr/lib/python3.9/site-packages/blinker/__init__.py
+          do
+            if [ ! -e "$ROOTFS/$req" ]; then
+              echo "::error::THIẾU THÀNH PHẦN BẮT BUỘC TRONG ROM: $req"
+              exit 1
+            fi
+            echo "  [OK] $req"
+          done
+          if [ -e "$ROOTFS/sbin/usbmode" ] || [ -e "$ROOTFS/usr/sbin/uhttpd" ]; then
+            echo "::error::PHÁT HIỆN GÓI CẤM (usbmode hoặc uhttpd) VẪN CÒN TRONG ROM!"
+            exit 1
+          fi
+          echo "=== ALL REQUIRED COMPONENTS VERIFIED INSIDE ROM! ==="
 
       - name: Package BreedWeb & Sysupgrade images for Xiaomi R3P
         run: |

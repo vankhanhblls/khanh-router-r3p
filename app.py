@@ -17,10 +17,10 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-VERSION = '9.5.11'
+VERSION = '9.5.12'
 CHANGELOG = (
-    "9.5.11: Sửa file breed-factory.bin chuẩn bố cục NAND Xiaomi R3P (kernel0@0x200000 + kernel1@0x600000 + UBI@0xA00000), "
-    "đổi IP mặc định sang 192.168.5.1 và bỏ mục Reset về OpenWrt"
+    "9.5.12: Sửa lỗi thiếu gói Python3/Flask/Xray/Tailscale/4G trong ROM v9.5.11 và thêm bước kiểm tra cứng "
+    "toàn bộ thành phần bên trong rootfs trước khi xuất file breed-factory.bin cho Xiaomi R3P (IP 192.168.5.1)"
 )
 
 from core.config import DATA_DIR  # noqa: E402
