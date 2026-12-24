@@ -86,7 +86,7 @@ def build_outbound(p, tag, mux=False):
                 "shortId": p.get('sid', ''),
                 "spiderX": p.get('spx', ''),
             }
-        ss.setdefault('sockopt', {}).update({"tcpNoDelay": True, "tcpKeepAliveInterval": 30})
+        ss.setdefault('sockopt', {}).update({"tcpNoDelay": True, "tcpFastOpen": True, "tcpKeepAliveInterval": 30})
         o['streamSettings'] = ss
         if mux and not p.get('flow') and net not in ('grpc', 'h2', 'http', 'xhttp'):
             o['mux'] = {"enabled": True, "concurrency": 8}
@@ -100,7 +100,7 @@ def build_outbound(p, tag, mux=False):
         "protocol": 'socks' if 'socks' in t else 'http',
         "tag": tag,
         "settings": {"servers": [srv]},
-        "streamSettings": {"sockopt": {"tcpNoDelay": True, "tcpKeepAliveInterval": 30}},
+        "streamSettings": {"sockopt": {"tcpNoDelay": True, "tcpFastOpen": True, "tcpKeepAliveInterval": 30}},
     }
     if t == 'https':
         o['streamSettings']['security'] = 'tls'

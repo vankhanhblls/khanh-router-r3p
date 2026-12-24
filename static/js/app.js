@@ -107,9 +107,8 @@ async function go(a, d = {}, { ask, reload = true } = {}) {
   } catch (e) {}
 }
 
-function showLogin(isDef) {
+function showLogin() {
   $('#login').style.display = 'grid';
-  if (isDef) $('#ldef-hint').style.display = 'block';
   setTimeout(() => { const p = $('#lpw'); if (p) p.focus(); }, 60);
 }
 
@@ -118,8 +117,8 @@ async function checkMe() {
     const m = await call('/api/me?ts=' + Math.floor(Date.now() / 1000));
     if (m.time && $('#lclock')) $('#lclock').textContent = m.time;
     if (m.ok) { $('#login').style.display = 'none'; await load(); }
-    else { if (m.user && $('#luser')) $('#luser').value = m.user; showLogin(m.is_default_pw); }
-  } catch (e) { showLogin(true); }
+    else { if (m.user && $('#luser')) $('#luser').value = m.user; showLogin(); }
+  } catch (e) { showLogin(); }
 }
 
 async function doLogin(e) {
@@ -183,20 +182,20 @@ function updHeader() {
 }
 
 function openGuideModal() {
-  const df = (S && S.defaults) || { user: 'admin', pass: 'admin', wifi: 'KHANH', wifi_pass: '12345678', ip: '192.168.5.1' };
   const isFirst = S && !S.first_run_done;
+  const lanIp = (S && S.lan && S.lan.ip) || '192.168.5.1';
   modal(`
     <h2>Hướng dẫn nhanh KHANH 4G Router</h2>
     <p class="hint" style="margin:0 0 12px">Hệ điều hành siêu nhẹ chuyên dụng cho <b>Card 4G / USB 4G</b> và <b>VPN toàn hệ thống</b> (Chặn DNS Leak &amp; Chống lộ IP gốc). Thời gian luôn tự đồng bộ <b>GMT+7</b> kể cả khi SIM 4G không có data.</p>
     <div class="onb-grid">
-      <div class="onb-kv"><small>Tài khoản mặc định</small><b>${esc(df.user)} / ${esc(df.pass)}</b></div>
-      <div class="onb-kv"><small>Wi-Fi mặc định</small><b>${esc(df.wifi)} (${esc(df.wifi_pass)})</b></div>
-      <div class="onb-kv"><small>Địa chỉ quản trị</small><b>http://${esc(df.ip)}</b></div>
+      <div class="onb-kv"><small>Địa chỉ quản trị</small><b>http://${esc(lanIp)}</b></div>
+      <div class="onb-kv"><small>Tên Wi-Fi phát</small><b>KHANH</b></div>
+      <div class="onb-kv"><small>Múi giờ hệ thống</small><b>GMT+7 (Tự động)</b></div>
     </div>
     <ol class="onb-steps">
-      <li><span class="onb-num">1</span><div><b>Chọn đầu vào Internet:</b> Vào mục <b>4G / Internet</b> để dùng <b>Card 4G</b>, <b>USB 4G</b>, <b>WAN DHCP</b> hoặc <b>PPPoE</b>.</div></li>
-      <li><span class="onb-num">2</span><div><b>Thêm &amp; Bật VPN toàn hệ thống:</b> Vào mục <b>VPN</b> thêm <b>Link Sub VPN</b> hoặc dán link <span class="mono">vless://</span> / <span class="mono">vmess://</span>, bật <b>Chặn DNS Leak &amp; Chống lộ IP gốc</b> rồi bấm <b>Bật VPN</b>.</div></li>
-      <li><span class="onb-num">3</span><div><b>Đổi mật khẩu:</b> Đổi mật khẩu mặc định <span class="mono">admin/admin</span> tại mục <b>Hệ thống</b> và tên Wi-Fi tại mục <b>Wi-Fi</b>.</div></li>
+      <li><span class="onb-num">1</span><div><b>Chọn phương thức đầu vào Internet:</b> Vào mục <b>4G / Internet</b> để chủ động chọn <b>Card 4G</b>, <b>USB 4G</b>, <b>WAN DHCP</b> hoặc <b>WAN PPPoE</b>.</div></li>
+      <li><span class="onb-num">2</span><div><b>Thêm &amp; Bật VPN toàn hệ thống:</b> Vào mục <b>VPN</b> thêm <b>Link Sub VPN</b> hoặc dán link <span class="mono">vless://</span> / <span class="mono">vmess://</span>, bấm Test ping trực tiếp rồi bật <b>VPN toàn hệ thống</b>.</div></li>
+      <li><span class="onb-num">3</span><div><b>Tùy chỉnh Wi-Fi &amp; Bảo mật:</b> Đổi tên Wi-Fi tại mục <b>Wi-Fi</b> và quản lý mật khẩu đăng nhập tại mục <b>Hệ thống</b>.</div></li>
     </ol>
     <div class="row">
       <button class="btn n" onclick="finishGuide()">${isFirst ? 'Bắt đầu sử dụng' : 'Đã hiểu'}</button>
@@ -216,6 +215,9 @@ async function finishGuide() {
 
 async function load() {
   S = await call('/api/state');
+  if (S && S.wan && S.wan.mode && typeof WAN_UI !== 'undefined' && !WAN_UI.userPicked) {
+    WAN_UI.mode = S.wan.mode;
+  }
   nav();
   updHeader();
   render();
@@ -308,11 +310,6 @@ function vHome() {
   const dnsTxt = vpnOn && st.anti_dns_leak ? 'Qua VPN (Chống rò rỉ)' : ((w.dns || []).join(' / ') || 'Tự động');
 
   return `
-  ${S.is_default_pw ? `<div class="note" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-    <span>Bạn đang dùng mật khẩu mặc định <b class="mono">admin / admin</b>. Hãy đổi mật khẩu mới để đảm bảo an toàn.</span>
-    <button class="btn s a n" onclick="setPage('sys')">Đổi mật khẩu</button>
-  </div>` : ''}
-
   <!-- HERO BLUE BANNER: 4G STATUS + VPN STATUS -->
   <section class="hero">
     <div class="hero-col">
@@ -474,6 +471,6 @@ async function pollRealtime() {
   } catch (e) {}
 }
 
-setInterval(pollRealtime, 4000);
+setInterval(pollRealtime, 8000);
 nav();
 checkMe();

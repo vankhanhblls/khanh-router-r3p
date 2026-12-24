@@ -71,7 +71,7 @@ def run_server():
         log(f"KHANH OS v{VERSION} chạy tại http://{lan}{'' if port == 80 else ':%d' % port}/")
         try:
             if _waitress_serve:
-                _waitress_serve(app, host='0.0.0.0', port=port, threads=8, channel_timeout=90, cleanup_interval=30)
+                _waitress_serve(app, host='0.0.0.0', port=port, threads=4, channel_timeout=60, cleanup_interval=30)
             else:
                 app.run(host='0.0.0.0', port=port, threaded=True, use_reloader=False)
             return
@@ -81,6 +81,11 @@ def run_server():
 
 
 if __name__ == '__main__':
+    try:
+        # Hạ nhẹ độ ưu tiên CPU của giao diện Web để nhường toàn bộ CPU tức thời cho tiến trình VPN (Xray)
+        os.nice(5)
+    except Exception:
+        pass
     enforce_gmt7()
     start_all_workers()
     run_server()

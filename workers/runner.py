@@ -53,12 +53,12 @@ def time_sync_worker():
                     apply_all(force=False)
         except Exception as e:
             log('[TimeWorker]', repr(e))
-        time.sleep(25 if not TIME_STATE['synced'] else 300)
+        time.sleep(45 if not TIME_STATE['synced'] else 600)
 
 
 def lte_monitor_worker():
-    """Tự vá lỗi PIN2 Dell DW5821e + đọc sóng 4G & SMS nhẹ nhàng ở nền + chuyển đổi dự phòng 4G."""
-    time.sleep(6)
+    """Tự vá lỗi PIN2 Dell DW5821e + đọc sóng 4G & SMS chu kỳ thưa để giảm tải tối đa cho CPU."""
+    time.sleep(8)
     try:
         patched, pmsg = patch_openwrt_mbim_pin2()
         if patched:
@@ -74,14 +74,14 @@ def lte_monitor_worker():
             tick += 1
         except Exception:
             pass
-        time.sleep(25)
+        time.sleep(45)
 
 
 def guard_worker():
-    """Giám sát WAN ping nhẹ & tự khôi phục luật VPN nếu mạng/tường lửa vừa khởi động lại."""
+    """Giám sát WAN ping nhẹ & tự khôi phục luật VPN (chu kỳ 45s giảm tối đa fork trên MIPS)."""
     last_wd = ''
     while True:
-        time.sleep(15)
+        time.sleep(45)
         try:
             direct_ok = wan_direct_healthy(force=True)
             PING['ms'] = EGRESS_STATE['wan_ms'] if direct_ok else -1

@@ -686,6 +686,7 @@ def _parse_cmgl_raw(raw, storage=''):
                 "time": ts,
                 "text": decode_ucs2_or_text(''.join(body_lines)),
                 "unread": 'UNREAD' in stat.upper(),
+                "box": 'sent' if 'STO' in stat.upper() else 'inbox',
             })
             continue
         i += 1

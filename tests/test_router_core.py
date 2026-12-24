@@ -1,4 +1,4 @@
-"""Unit & integration test suite cho KHANH OS Lite v12.0.0 (Card 4G/USB 4G, VPN, Wi-Fi, LAN, GMT+7)."""
+"""Unit & integration test suite cho KHANH OS Lite v14.0.0 (Card 4G/USB 4G, VPN, Wi-Fi, LAN, GMT+7)."""
 
 import io
 import os
@@ -22,12 +22,14 @@ class TestKhanhOsLite(unittest.TestCase):
         self.db_path = os.path.join(self.tmp.name, 'proxy_data.json')
         self.auth_path = os.path.join(self.tmp.name, 'auth.json')
         self.lte_path = os.path.join(self.tmp.name, 'lte.json')
+        self.sms_sent_path = os.path.join(self.tmp.name, 'sms_sent.json')
         self._patches = [
             patch.object(cfg, 'PROXY_DB', self.db_path),
             patch.object(store, 'PROXY_DB', self.db_path),
             patch.object(cfg, 'AUTH_DB', self.auth_path),
             patch.object(store, 'AUTH_DB', self.auth_path),
             patch.object(cfg, 'LTE_DB', self.lte_path),
+            patch.object(cfg, 'SMS_SENT_DB', self.sms_sent_path),
         ]
         for p in self._patches:
             p.start()
@@ -122,7 +124,7 @@ class TestKhanhOsLite(unittest.TestCase):
             self.assertTrue(r['ok'])
 
     def test_04_vpn_low_ping_isolation_and_mss_clamp(self):
-        """Kiểm tra VPN low-ping (tcpNoDelay, GOGC=80, edge RTT, MSS clamp 4G, đuôi .json cho Xray 1.7.5)."""
+        """Kiểm tra VPN low-ping (tcpNoDelay, tcpFastOpen, GOGC=100, edge RTT, MSS clamp 4G, đuôi .json)."""
         import proxy.firewall as fw
         import proxy.parser as parser
         import proxy.smart_egress as se
@@ -132,10 +134,11 @@ class TestKhanhOsLite(unittest.TestCase):
 
         ob = parser.build_outbound({"type": "vless", "ip": "1.1.1.1", "port": "443", "uuid": "11111111-1111-1111-1111-111111111111"}, 'out_1')
         self.assertTrue(ob['streamSettings']['sockopt']['tcpNoDelay'])
+        self.assertTrue(ob['streamSettings']['sockopt']['tcpFastOpen'])
         self.assertEqual(ob['streamSettings']['sockopt']['tcpKeepAliveInterval'], 30)
 
         with patch('builtins.open', return_value=io.StringIO('MemTotal:         512000 kB\n')):
-            self.assertEqual(xm._optimal_gogc(), '80')
+            self.assertEqual(xm._optimal_gogc(), '100')
 
         with patch.object(se, 'run', return_value='204 0.042'):
             self.assertEqual(se._measure_edge_rtt_ms(['-x', 'http://127.0.0.1:38888']), 42)
@@ -267,6 +270,66 @@ class TestKhanhOsLite(unittest.TestCase):
         self.assertIn('https://www.facebook.com/vankhanhdigital/', ui_txt)
         self.assertIn('0325456250', ui_txt)
         self.assertIn('MB Bank', ui_txt)
+
+    def test_08_direct_check_wan_mode_outbox_hidden_ssh_and_no_passwords_in_ui(self):
+        """Kiểm tra v14.0.0: Check VPN trực tiếp (không mượn relay), chọn chế độ Internet, Hộp thư đi SMS, mật khẩu SSH ẩn & không lộ mật khẩu trên UI."""
+        import network.lte as lte
+        import network.system_info as si
+        import proxy.smart_egress as se
+        from core.store import load_proxy_data
+
+        # 1. Check VPN trực tiếp - KHÔNG BAO GIỜ mượn proxy/VPN khác làm relay!
+        import proxy.parser as parser
+        with patch.object(parser, 'proxy_session', return_value=([], lambda: None)), \
+             patch.object(se, '_probe_ip_over_curl_args', return_value=({}, 0, '', '')), \
+             patch.object(se, 'wan_direct_healthy', return_value=False), \
+             patch.object(se, '_ordered_relay_candidates', side_effect=AssertionError('KHÔNG ĐƯỢC mượn VPN khác!')):
+            res = se.check_proxy_multi_endpoint({'id': 'p1', 'type': 'vless', 'ip': '1.1.1.1', 'port': '443'})
+            self.assertFalse(res['ok'])
+
+        # 2. Chọn phương thức đầu vào Internet (card4g / usb4g / dhcp / pppoe)
+        with patch.object(si, 'uci', return_value=''), \
+             patch.object(si, 'later'), \
+             patch('proxy.engine.reapply_later'):
+            for mode in ('card4g', 'usb4g', 'dhcp', 'pppoe'):
+                r = si.act_wan_mode({'mode': mode})
+                self.assertTrue(r['ok'])
+                self.assertEqual(load_proxy_data()['settings']['internet_mode'], mode)
+
+        # 3. Hộp thư đi (Sent SMS) lưu bền vững, trả về kèm Hộp thư đến, và xóa được
+        with patch.object(lte, 'SMS_SENT_DB', self.sms_sent_path), \
+             patch.object(lte, 'sms_send', return_value={'ok': True, 'msg': 'Đã gửi thành công!'}), \
+             patch.object(lte, 'sms_list', return_value={'ok': True, 'messages': [{'index': '1', 'sender': 'Viettel', 'time': '24/12', 'text': 'Hello', 'box': 'inbox'}], 'storage': {}}):
+            rs = lte.act_lte_sms_send({'phone': '0325456250', 'text': 'Test hop thu di'})
+            self.assertTrue(rs['ok'])
+            rl = lte.act_lte_sms_list({})
+            self.assertTrue(rl['ok'])
+            self.assertEqual(len(rl['messages']), 1)
+            self.assertEqual(len(rl['sent']), 1)
+            self.assertEqual(rl['sent'][0]['to'], '0325456250')
+            self.assertEqual(rl['sent'][0]['text'], 'Test hop thu di')
+            sid = rl['sent'][0]['id']
+            rd = lte.act_lte_sms_sent_del({'id': sid})
+            self.assertTrue(rd['ok'])
+            self.assertEqual(len(lte.act_lte_sms_list({})['sent']), 0)
+
+        # 4. Mật khẩu SSH @Khanh2001 & tối ưu kernel low-latency trong prepare_rootfs.sh
+        prep = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
+        self.assertIn('@Khanh2001', prep)
+        self.assertIn('99-khanh-lowlatency.conf', prep)
+        self.assertIn('rps_cpus', prep)
+        # Banner không được chứa mật khẩu
+        banner_part = prep.split('"$OUT_DIR/etc/banner"', 1)[1].split('EOF', 1)[0]
+        self.assertNotIn('admin', banner_part.lower())
+        self.assertNotIn('@Khanh2001', banner_part)
+
+        # 5. KHÔNG hiển thị bất kỳ mật khẩu mặc định nào trên giao diện người dùng (HTML/JS)
+        pw_leak = re.compile(r'@Khanh2001|admin\s*/\s*admin|12345678|Mặc định:\s*admin', re.I)
+        ui_files = [pathlib.Path(ROOT, 'templates', 'index.html')] + sorted(pathlib.Path(ROOT, 'static', 'js').glob('*.js'))
+        for uf in ui_files:
+            m = pw_leak.search(uf.read_text(encoding='utf-8'))
+            if m:
+                self.fail(f'Phát hiện mật khẩu lộ trên UI ({m.group(0)!r}) trong {uf.name}')
 
 
 if __name__ == '__main__':

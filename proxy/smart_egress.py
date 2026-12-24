@@ -730,14 +730,11 @@ def tcp_ping_batch_via_relay(failed_items, direct_alive_ids=None, max_relays=4):
 
 
 def check_proxy_multi_endpoint(p):
-    """Kiểm tra IP thoát, quốc gia, ping và DNS của 1 proxy với:
-    1) Đa nguồn IP dự phòng (ip-api -> ipwho -> ipinfo) tránh báo Die giả.
-    2) Khi KHÔNG CÓ WAN hoặc kiểm tra trực tiếp tới `p` bị LỖI/CHẶN -> tự động mò Proxy/VPN đang sống
-       trong kho để kiểm tra `p` xuyên qua đường hầm relay (Xray dialerProxy)!
+    """Kiểm tra trực tiếp IP thoát, quốc gia, ping thật (edge RTT) và DNS của 1 proxy/VPN.
+    LUÔN kiểm tra thẳng qua kết nối mạng hiện tại — KHÔNG mượn proxy/VPN khác làm relay!
     """
     from proxy.parser import proxy_session
 
-    # Bước 1: Kiểm tra trực tiếp tới proxy/VPN `p`
     info, ping, dns_ip, dns_geo = {}, 0, '', ''
     done = (lambda: None)
     try:
@@ -751,8 +748,6 @@ def check_proxy_multi_endpoint(p):
     if info.get('ip'):
         country = info.get('country', 'N/A')
         match = bool(dns_geo and country and country.lower() in dns_geo.lower())
-        if not EGRESS_STATE.get('proxy_id'):
-            mark_route_success(p)
         return {
             "ok": True,
             "ip_out": info['ip'],
@@ -764,36 +759,7 @@ def check_proxy_multi_endpoint(p):
             "via_relay": "",
         }
 
-    # Bước 2: Mất WAN HOẶC kết nối trực tiếp tới `p` bị lỗi/chặn -> tự mò VPN/Proxy còn sống để kiểm tra xuyên relay!
-    from proxy.xray_mgr import xray_bin
-    wan_down = not wan_direct_healthy()
-    if xray_bin():
-        relays = _ordered_relay_candidates(exclude_id=p['id'], limit=6)
-        for relay in relays[:5]:
-            r_done = (lambda: None)
-            try:
-                r_args, r_done = _proxy_session_via_relay(p, relay)
-                r_info, r_ping, r_dns_ip, r_dns_geo = _probe_ip_over_curl_args(r_args)
-                if r_info.get('ip'):
-                    country = r_info.get('country', 'N/A')
-                    match = bool(r_dns_geo and country and country.lower() in r_dns_geo.lower())
-                    mark_route_success(relay)
-                    return {
-                        "ok": True,
-                        "ip_out": r_info['ip'],
-                        "country": country,
-                        "ping": f"{r_ping}ms",
-                        "dns_ip": r_dns_ip,
-                        "dns_geo": r_dns_geo,
-                        "dns_match": match,
-                        "via_relay": relay.get('name', relay['id']),
-                    }
-            except Exception:
-                pass
-            finally:
-                r_done()
-
-    return {"ok": False, "wan_down": wan_down}
+    return {"ok": False, "wan_down": not wan_direct_healthy()}
 
 
 def smart_sync_time(force=False):

@@ -20,10 +20,11 @@ from network.lte import (
     act_lte_sms_del,
     act_lte_sms_list,
     act_lte_sms_send,
+    act_lte_sms_sent_del,
     act_lte_status,
     act_lte_ussd,
 )
-from network.system_info import act_block, act_lan, act_wan
+from network.system_info import act_block, act_lan, act_wan, act_wan_mode
 from network.wifi import act_wifi_save
 from proxy.engine import (
     act_proxy_bulk,
@@ -61,8 +62,9 @@ def _act_reboot(d):
 
 
 ACTIONS = {
-    # Đầu vào Internet (DHCP / PPPoE) & LAN & Wi-Fi
+    # Đầu vào Internet (Card 4G / USB 4G / DHCP / PPPoE) & LAN & Wi-Fi
     'wan': act_wan,
+    'wan_mode': act_wan_mode,
     'lan': act_lan,
     'wifi_save': act_wifi_save,
     'block': act_block,
@@ -96,6 +98,7 @@ ACTIONS = {
     'lte_sms_list': act_lte_sms_list,
     'lte_sms_send': act_lte_sms_send,
     'lte_sms_del': act_lte_sms_del,
+    'lte_sms_sent_del': act_lte_sms_sent_del,
     'lte_ussd': act_lte_ussd,
     'lte_rotate_ip': act_lte_rotate_ip,
     'lte_modem_reboot': act_lte_modem_reboot,

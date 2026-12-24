@@ -14,6 +14,7 @@ mkdir -p \
   "$OUT_DIR/etc/init.d" \
   "$OUT_DIR/etc/rc.d" \
   "$OUT_DIR/etc/uci-defaults" \
+  "$OUT_DIR/etc/sysctl.d" \
   "$OUT_DIR/etc/opkg" \
   "$OUT_DIR/usr/lib/python${PY_VER}/site-packages"
 
@@ -35,8 +36,33 @@ python3 -m pip install --no-deps --no-compile --target "$OUT_DIR/usr/lib/python$
 find "$OUT_DIR/usr/lib/python${PY_VER}/site-packages" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 find "$OUT_DIR/usr/lib/python${PY_VER}/site-packages" -type d -name "*.dist-info" -exec rm -rf {} + 2>/dev/null || true
 
-# 3. Ép múi giờ GMT+7 (ICT-7) sẵn trong /etc/TZ
+# 3. Ép múi giờ GMT+7 (ICT-7) sẵn trong /etc/TZ + tối ưu TCP/Network giảm ping VPN giống điện thoại
 echo "ICT-7" > "$OUT_DIR/etc/TZ"
+
+cat << 'EOF' > "$OUT_DIR/etc/sysctl.d/99-khanh-lowlatency.conf"
+net.ipv4.tcp_fastopen = 3
+net.ipv4.tcp_low_latency = 1
+net.ipv4.tcp_slow_start_after_idle = 0
+net.ipv4.tcp_tw_reuse = 1
+net.ipv4.tcp_fin_timeout = 15
+net.ipv4.tcp_keepalive_time = 60
+net.core.rmem_max = 4194304
+net.core.wmem_max = 4194304
+net.ipv4.tcp_rmem = 4096 131072 4194304
+net.ipv4.tcp_wmem = 4096 131072 4194304
+net.netfilter.nf_conntrack_max = 32768
+net.netfilter.nf_conntrack_tcp_timeout_established = 1800
+EOF
+
+# Phân bổ ngắt mạng RPS đều sang cả 4 luồng CPU MT7621 khi khởi động (giảm giật ping trên 4G/VPN)
+cat << 'EOF' > "$OUT_DIR/etc/rc.local"
+for q in /sys/class/net/*/queues/rx-0/rps_cpus; do
+    [ -w "$q" ] && echo f > "$q" 2>/dev/null
+done
+sysctl -p /etc/sysctl.d/99-khanh-lowlatency.conf >/dev/null 2>&1 || true
+exit 0
+EOF
+chmod 755 "$OUT_DIR/etc/rc.local"
 
 # 4. Dịch vụ tự khởi động KHANH OS
 cat << 'EOF' > "$OUT_DIR/etc/init.d/khanh-router"
@@ -70,8 +96,8 @@ cat << EOF > "$OUT_DIR/etc/banner"
  | . \\|  _  |/ ___ \\| |\\  |  _  | | |_| |___) |
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_|  \\___/|____/
 
-  KHANH OS v${VER:-13.0.0} — Lite 4G & VPN Edition (Xiaomi R3P)
-  Web: http://192.168.5.1 · Login: admin / admin · Wi-Fi: KHANH
+  KHANH OS v${VER:-14.0.0} — Lite 4G & VPN Edition (Xiaomi R3P)
+  Web: http://192.168.5.1 · Wi-Fi: KHANH
  ---------------------------------------------------------------
 EOF
 
@@ -168,6 +194,14 @@ fi
 
 # Dọn sạch hotplug usbmode tránh xung đột Dell DW5821e
 rm -f /etc/hotplug.d/usb/*usbmode* 2>/dev/null || true
+
+# Đặt mật khẩu SSH root mặc định ẩn (không hiển thị trên giao diện web)
+ROOT_PW='@Khanh2001'
+printf '%s\n%s\n' "$ROOT_PW" "$ROOT_PW" | passwd root >/dev/null 2>&1
+unset ROOT_PW
+
+# Áp dụng tối ưu mạng độ trễ thấp ngay lần đầu
+sysctl -p /etc/sysctl.d/99-khanh-lowlatency.conf >/dev/null 2>&1 || true
 
 # Bật dịch vụ hệ thống
 /etc/init.d/sysntpd enable >/dev/null 2>&1

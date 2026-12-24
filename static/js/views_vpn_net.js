@@ -145,11 +145,12 @@ function vVpn() {
   <div class="card">
     <h2>Danh sách máy chủ (${pxs.length})
       <span class="row n" style="gap:6px">
-        <button class="btn s g n" onclick="go('vpn_ping_all',{})">Ping tất cả</button>
+        <button class="btn s g n" onclick="go('vpn_ping_all',{})">Ping trực tiếp tất cả</button>
         <button class="btn s b n" onclick="vpnTestAll()">Test + DNS tất cả</button>
         <button class="btn s r n" onclick="go('vpn_clean',{},{ask:'Xóa các máy chủ không phản hồi?'})">Dọn server chết</button>
       </span>
     </h2>
+    <p class="hint" style="margin:0 0 10px">Mọi máy chủ đều được kiểm tra trực tiếp qua đường truyền hiện tại (không mượn VPN khác làm trung gian) để phản ánh đúng tốc độ và độ trễ thật.</p>
     ${rows || '<span class="mute">Chưa có máy chủ VPN nào. Hãy thêm Link Sub VPN hoặc dán link vless:// / vmess:// ở phía trên.</span>'}
   </div>`;
 }
@@ -327,9 +328,9 @@ function vSys() {
     </div>
 
     <div class="card">
-      <h2>Đổi mật khẩu quản trị</h2>
-      <p class="hint" style="margin:0 0 10px">Tài khoản đang dùng: <b class="mono">${esc(S.user || 'admin')}</b>${S.is_default_pw ? ' (mật khẩu mặc định: admin)' : ''}</p>
-      <div class="f"><label>Mật khẩu hiện tại</label><input id="pw_old" type="password" placeholder="Mặc định: admin"></div>
+      <h2>Đổi mật khẩu đăng nhập</h2>
+      <p class="hint" style="margin:0 0 10px">Tài khoản quản trị hiện tại: <b class="mono">${esc(S.user || 'admin')}</b></p>
+      <div class="f"><label>Mật khẩu hiện tại</label><input id="pw_old" type="password" placeholder="Nhập mật khẩu hiện tại"></div>
       <div class="f"><label>Mật khẩu mới (≥ 4 ký tự)</label><input id="pw_new" type="password" placeholder="Nhập mật khẩu mới"></div>
       <button class="btn" onclick="go('password',{old:val('pw_old'),new:val('pw_new')})">Cập nhật mật khẩu</button>
     </div>
@@ -383,11 +384,10 @@ function vAbout() {
   </div>
 
   <div class="card">
-    <h2>Thông số mặc định của ROM</h2>
+    <h2>Thông số kết nối cơ bản</h2>
     <div class="onb-grid" style="margin:0">
-      <div class="onb-kv"><small>Địa chỉ quản trị</small><b>http://192.168.5.1</b></div>
-      <div class="onb-kv"><small>Tài khoản mặc định</small><b>admin / admin</b></div>
-      <div class="onb-kv"><small>Wi-Fi mặc định</small><b>KHANH (12345678)</b></div>
+      <div class="onb-kv"><small>Địa chỉ quản trị</small><b>http://${esc((S.lan && S.lan.ip) || '192.168.5.1')}</b></div>
+      <div class="onb-kv"><small>Tên Wi-Fi mặc định</small><b>KHANH / KHANH_5G</b></div>
       <div class="onb-kv"><small>Múi giờ hệ thống</small><b>GMT+7 (Tự động)</b></div>
     </div>
   </div>`;

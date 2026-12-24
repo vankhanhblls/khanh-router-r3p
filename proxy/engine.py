@@ -282,15 +282,10 @@ def act_proxy_export(d):
 
 
 def act_tcp_all(d):
-    r = tcp_all(allow_relay=True)
+    r = tcp_all(allow_relay=False)
     ps = r['proxies']
     alive = [p for p in ps if p.get('tcp', -1) >= 0]
-    via_relay = [p for p in alive if p.get('tcp_via')]
-    direct = len(alive) - len(via_relay)
-    if via_relay:
-        rnames = sorted({p['tcp_via'] for p in via_relay})
-        return good(f"TCP: {len(alive)}/{len(ps)} server phản hồi ({direct} trực tiếp, {len(via_relay)} qua relay {', '.join(rnames[:2])})")
-    return good(f"TCP: {len(alive)}/{len(ps)} server phản hồi")
+    return good(f"Kiểm tra trực tiếp: {len(alive)}/{len(ps)} máy chủ phản hồi")
 
 
 def act_settings(d):

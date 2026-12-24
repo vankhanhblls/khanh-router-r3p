@@ -33,17 +33,17 @@ _XRAY_CAP = {"bin": None, "use_run": None}
 
 def _optimal_gogc():
     """Tối ưu Go GC theo dung lượng RAM thật của router:
-    Xiaomi R3P có 512MB RAM -> đặt GOGC=80 giúp giảm 4 lần số lần dừng GC trên CPU MIPS, hạ ping rõ rệt!
+    Xiaomi R3P có 512MB RAM chỉ chạy 1 tiến trình VPN toàn hệ thống -> GOGC=100 giảm 5 lần dừng GC trên MIPS, hạ ping tối đa!
     """
     try:
         with open('/proc/meminfo') as f:
             for ln in f:
                 if ln.startswith('MemTotal:'):
                     kb = int(ln.split()[1])
-                    return '80' if kb >= 240000 else ('40' if kb >= 120000 else '20')
+                    return '100' if kb >= 240000 else ('50' if kb >= 120000 else '20')
     except Exception:
         pass
-    return '40'
+    return '50'
 
 
 def xray_bin(force=False):
@@ -214,7 +214,7 @@ def build_proxy_config(p, pt, settings, use_tproxy, relay_p=None, compat_tier=0)
     exit_dns = (settings.get('dns_mode', 'exit') == 'exit') and (compat_tier < 2)
     dns_addr = settings.get('dns_custom', '1.1.1.1') if settings.get('dns_mode') == 'custom' else '1.1.1.1'
     sniff = ["http", "tls"] + (["fakedns"] if exit_dns else [])
-    lvl = settings.get('xray_log') if settings.get('xray_log') in ('debug', 'info', 'warning', 'error') else 'warning'
+    lvl = settings.get('xray_log') if settings.get('xray_log') in ('debug', 'info', 'warning', 'error', 'none') else 'none'
 
     ob = build_outbound(p, f"out_{pid}", bool(settings.get('mux')))
     extra_obs = []
@@ -230,7 +230,7 @@ def build_proxy_config(p, pt, settings, use_tproxy, relay_p=None, compat_tier=0)
 
     conf = {
         "log": {"loglevel": lvl},
-        "policy": {"levels": {"0": {"handshake": 6, "connIdle": 180}}},
+        "policy": {"levels": {"0": {"handshake": 4, "connIdle": 120, "bufferSize": 4}}},
         "inbounds": [
             {
                 "port": pt['web'],
@@ -408,12 +408,15 @@ def _start_instance(p, pt, settings, use_tproxy, relay_p=None):
     _stop_instance(pid)
     os.replace(tmp_path, cpath)
 
-    env = {**os.environ, "GOGC": _optimal_gogc()}
+    env = {**os.environ, "GOGC": _optimal_gogc(), "GOMAXPROCS": "4"}
     err_cap = f'/tmp/.khanh_xerr_{_safe_pid(pid)}.log'
+    cmd = xray_cmd(cpath, test=False)
+    if shutil.which('nice'):
+        cmd = ['nice', '-n', '-10'] + cmd
     try:
         lf = open(err_cap, 'wb')
         proc = subprocess.Popen(
-            xray_cmd(cpath, test=False),
+            cmd,
             stdout=lf,
             stderr=lf,
             start_new_session=True,

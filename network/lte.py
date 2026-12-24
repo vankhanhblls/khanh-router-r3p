@@ -14,8 +14,10 @@ import subprocess
 import threading
 import time
 
-from core.config import LTE_DB, PKG_RE
+from core.config import LTE_DB, PKG_RE, SMS_SENT_DB
 from core.shell import bad, good, later, log, read_text, run, run_cmd, run_rc, uci
+from core.store import write_private
+from core.time_sync import format_gmt7
 from network.lte_modem import (
     at_send,
     find_at_port,
@@ -962,16 +964,91 @@ def act_lte_log(d):
     return {"ok": True, "out": t, "done": '__DONE__' in t}
 
 
+def _load_sms_sent():
+    try:
+        raw = read_text(SMS_SENT_DB)
+        if raw:
+            obj = json.loads(raw)
+            if isinstance(obj, list):
+                return obj
+    except Exception:
+        pass
+    return []
+
+
+def _save_sms_sent(items):
+    try:
+        write_private(SMS_SENT_DB, json.dumps(items[:100], ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def _record_sent_sms(phone, text):
+    items = _load_sms_sent()
+    items.insert(0, {
+        "id": str(int(time.time() * 1000)),
+        "to": str(phone or '').strip(),
+        "time": format_gmt7(),
+        "text": str(text or ''),
+        "status": "Đã gửi",
+        "source": "local",
+    })
+    _save_sms_sent(items)
+
+
 def act_lte_sms_list(d):
     proto, dev, gw = _current_modem_ctx()
     res = sms_list(proto, dev, gw)
-    _update_dash_from_sms(res)
-    return res
+    raw_msgs = res.get('messages') or []
+    inbox = [m for m in raw_msgs if m.get('box') != 'sent']
+    modem_sent = [
+        {
+            "id": f"m_{m.get('storage', '')}_{m.get('index', '')}",
+            "to": m.get('sender', ''),
+            "time": m.get('time', ''),
+            "text": m.get('text', ''),
+            "status": "Đã gửi",
+            "source": "modem",
+            "index": m.get('index', ''),
+            "storage": m.get('storage', ''),
+        }
+        for m in raw_msgs if m.get('box') == 'sent'
+    ]
+    local_sent = _load_sms_sent()
+    seen = set()
+    sent_all = []
+    for s in local_sent + modem_sent:
+        key = (s.get('to', ''), s.get('text', ''), s.get('time', '')[:12])
+        if key in seen:
+            continue
+        seen.add(key)
+        sent_all.append(s)
+
+    out = dict(res)
+    out['messages'] = inbox
+    out['sent'] = sent_all
+    _update_dash_from_sms(out)
+    return out
 
 
 def act_lte_sms_send(d):
     proto, dev, gw = _current_modem_ctx()
-    return sms_send(d.get('phone', ''), d.get('text', ''), proto, dev, gw)
+    phone = str(d.get('phone') or d.get('to') or '').strip()
+    text = str(d.get('text', '')).strip()
+    res = sms_send(phone, text, proto, dev, gw)
+    if res and res.get('ok'):
+        _record_sent_sms(phone, text)
+    return res
+
+
+def act_lte_sms_sent_del(d):
+    sid = str(d.get('id', '')).strip()
+    if sid == 'all':
+        _save_sms_sent([])
+        return good("Đã xóa toàn bộ hộp thư đi")
+    items = [x for x in _load_sms_sent() if str(x.get('id', '')) != sid]
+    _save_sms_sent(items)
+    return good("Đã xóa tin nhắn khỏi hộp thư đi")
 
 
 def act_lte_sms_del(d):

@@ -31,6 +31,7 @@ from web.actions import ACTIONS
 
 _prev_cpu = {"idle": 0.0, "total": 0.0}
 _prev_net = {"t": 0.0, "rx": 0, "tx": 0}
+_rt_cache = {"t": 0.0, "aw": None, "clients": 0}
 
 
 def register_routes(app):
@@ -127,11 +128,11 @@ def register_routes(app):
             user=a.get('user', 'admin'),
             is_default_pw=bool(a.get('is_default_pw')),
             first_run_done=bool(a.get('first_run_done')),
-            defaults={"user": "admin", "pass": "admin", "wifi": DEFAULT_WIFI_SSID, "wifi_pass": DEFAULT_WIFI_PASS, "ip": DEFAULT_LAN_IP},
             time={"now": format_gmt7(), "synced": bool(TIME_STATE['synced']), "source": TIME_STATE['source'], "tz": TIME_STATE['tz']},
             sys={"uptime": get_uptime(), "temp": get_temp(), "ram": ram_p, "ram_t": ram_t, "rx_total": rx_tot, "tx_total": tx_tot},
             wan={
                 "active_name": aw['name'],
+                "mode": pd.get('settings', {}).get('internet_mode', 'card4g'),
                 "up": aw['up'],
                 "ip": aw['ip'],
                 "gw": aw['gw'],
@@ -165,9 +166,14 @@ def register_routes(app):
         )
         _prev_cpu.update(idle=idle, total=total)
         ram_p, ram_t = get_mem()
-        aw = active_wan(False)
-        rx_tot, tx_tot = read_netdev(aw['dev'] or 'eth0')
         now = time.time()
+        # Cache active_wan & danh sách thiết bị 12s để /api/realtime chỉ đọc /proc (0 fork tiến trình, cực nhẹ cho CPU MIPS!)
+        if _rt_cache['aw'] is None or (now - _rt_cache['t'] >= 12):
+            _rt_cache['aw'] = active_wan(False)
+            _rt_cache['clients'] = len(all_seen_devices())
+            _rt_cache['t'] = now
+        aw = _rt_cache['aw']
+        rx_tot, tx_tot = read_netdev(aw['dev'] or 'eth0')
         dt = max(0.5, now - _prev_net['t']) if _prev_net['t'] else 0
         rx_s = max(0, (rx_tot - _prev_net['rx']) / dt) if dt else 0
         tx_s = max(0, (tx_tot - _prev_net['tx']) / dt) if dt else 0
@@ -183,7 +189,7 @@ def register_routes(app):
             uptime=get_uptime(),
             temp=get_temp(),
             conns=get_conns(),
-            clients=len(all_seen_devices()),
+            clients=_rt_cache['clients'],
             ping=PING['ms'],
             wan_up=aw['up'],
             wan_name=aw['name'],

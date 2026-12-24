@@ -2,11 +2,11 @@ import os
 import re
 import threading
 
-VERSION = '13.0.0'
+VERSION = '14.0.0'
 CHANGELOG = (
-    "13.0.0: Giao diện KHANH 4G Router phong cách mới trực quan (Sidebar xanh đậm, Banner trạng thái 4G + VPN, "
-    "Thống kê lưu lượng, Thao tác nhanh, Thông tin hệ thống), thêm Link Sub VPN, Chặn DNS Leak & Chống lộ IP gốc toàn hệ thống, "
-    "và trang Thông tin nhà phát triển Văn Khánh."
+    "14.0.0: Check VPN/Proxy trực tiếp (không mượn relay), chọn chủ động phương thức đầu vào Internet "
+    "(Card 4G / USB 4G / WAN DHCP / WAN PPPoE), bổ sung Hộp thư đi SMS, ẩn hoàn toàn mọi thông tin mật khẩu "
+    "khỏi giao diện, mật khẩu SSH mặc định ẩn và tối ưu sâu hệ thống (sysctl TCP low-latency, RPS 4 luồng, Xray nice -10, GOGC=100) hạ ping VPN."
 )
 
 DEFAULT_USER = 'admin'
@@ -36,6 +36,7 @@ LOG_FILE = '/tmp/khanh_router.log'
 PROXY_DB = f'{DATA_DIR}/proxy_data.json'
 AUTH_DB = f'{DATA_DIR}/auth.json'
 LTE_DB = f'{DATA_DIR}/lte.json'
+SMS_SENT_DB = f'{DATA_DIR}/sms_sent.json'
 
 LOCK = threading.RLock()
 APPLY_LOCK = threading.Lock()
@@ -55,6 +56,7 @@ RADIOS = ('radio0', 'radio1')
 TXP_PRESETS = {"low": 8, "mid": 14, "high": 20, "max": 0}
 
 SETTINGS_DEF = {
+    "internet_mode": "card4g",
     "global_on": False,
     "global_proxy": "",
     "failover": [],

@@ -1,10 +1,10 @@
 // 4G / Đầu vào Internet: Card 4G, USB 4G, WAN DHCP, WAN PPPoE & SMS/USSD
 
-const WAN_UI = { mode: 'card4g' }; // 'card4g' | 'usb4g' | 'dhcp' | 'pppoe'
+const WAN_UI = { mode: 'card4g', userPicked: false }; // 'card4g' | 'usb4g' | 'dhcp' | 'pppoe'
 
 let LTE = {
   scan: null, st: null, cfg: null, loaded: false, installing: false,
-  tab: 'overview', sms: null, smsErr: '', smsBusy: false, smsStorage: null,
+  tab: 'overview', sms: null, sent: [], smsBox: 'inbox', smsErr: '', smsBusy: false, smsStorage: null,
   diag: null, diagBusy: false, ussdOut: '', ussdBusy: false,
   connWatch: null, connState: null
 };
@@ -23,18 +23,27 @@ const APNS = [
 
 function pickWanMode(m) {
   WAN_UI.mode = m;
+  WAN_UI.userPicked = true;
   render();
   if (m === 'card4g' || m === 'usb4g') lteInit();
 }
 
+async function applyWanMode(m) {
+  WAN_UI.mode = m;
+  WAN_UI.userPicked = true;
+  await go('wan_mode', { mode: m });
+}
+
 function vWanLte() {
-  const w = S.wan || {}, ld = S.lte_dash || {};
+  const w = S.wan || {};
+  const activeMode = w.mode || 'card4g';
   const m = WAN_UI.mode;
-  const cardBtn = (id, icon, title, sub, tag) => `
+  const MODE_NAMES = { card4g: 'Card 4G', usb4g: 'USB 4G', dhcp: 'WAN DHCP', pppoe: 'WAN PPPoE' };
+  const cardBtn = (id, icon, title, sub) => `
     <button type="button" class="wmode ${m === id ? 'on' : ''}" onclick="pickWanMode('${id}')">
       <span class="wic">${ico(icon, 18)}</span>
       <span style="min-width:0;flex:1">
-        <b>${title} ${tag || ''}</b>
+        <b>${title} ${activeMode === id ? '<span class="tag g">Đang chọn</span>' : ''}</b>
         <small>${sub}</small>
       </span>
     </button>`;
@@ -42,11 +51,20 @@ function vWanLte() {
   const body = (m === 'card4g' || m === 'usb4g') ? vLtePanel(m === 'usb4g') : vCableWanPanel(m);
 
   return `
+  <div class="card" style="padding:12px 16px;margin-bottom:12px">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div>
+        <span class="mute" style="font-size:12.5px">Phương thức đầu vào Internet đang sử dụng:</span>
+        <span class="tag g" style="margin-left:6px">${esc(MODE_NAMES[activeMode] || activeMode)}</span>
+      </div>
+      ${m !== activeMode ? `<button class="btn s ok n" onclick="applyWanMode('${m}')">Chuyển sang dùng ${esc(MODE_NAMES[m])}</button>` : '<span class="mute" style="font-size:12px">Đang dùng phương thức này</span>'}
+    </div>
+  </div>
   <div class="wan-modes">
-    ${cardBtn('card4g', 'lte', 'Card 4G', 'M.2 / Mini PCIe (DW5821e, Quectel, Fibocom)', ld.present && ld.up ? '<span class="tag g">Online</span>' : '')}
-    ${cardBtn('usb4g', 'usb', 'USB 4G', 'USB Dongle HiLink / RNDIS / NCM / Android', '')}
-    ${cardBtn('dhcp', 'cable', 'WAN DHCP', 'Cắm dây từ modem nhà mạng tự nhận IP', w.cable_up && w.proto === 'dhcp' ? '<span class="tag g">Online</span>' : '')}
-    ${cardBtn('pppoe', 'lan', 'WAN PPPoE', 'Quay số tài khoản cáp quang trực tiếp', w.cable_up && w.proto === 'pppoe' ? '<span class="tag g">Online</span>' : '')}
+    ${cardBtn('card4g', 'lte', 'Card 4G', 'M.2 / Mini PCIe (DW5821e, Quectel, Fibocom)')}
+    ${cardBtn('usb4g', 'usb', 'USB 4G', 'USB Dongle HiLink / RNDIS / NCM / Android')}
+    ${cardBtn('dhcp', 'cable', 'WAN DHCP', 'Cắm dây từ modem nhà mạng tự nhận IP')}
+    ${cardBtn('pppoe', 'lan', 'WAN PPPoE', 'Quay số tài khoản cáp quang trực tiếp')}
   </div>
   ${body}`;
 }
@@ -226,17 +244,27 @@ function lteStHTML() {
 }
 
 function lteSmsHTML() {
-  const list = Array.isArray(LTE.sms) ? LTE.sms : [];
+  const inbox = Array.isArray(LTE.sms) ? LTE.sms : [];
+  const sent = Array.isArray(LTE.sent) ? LTE.sent : [];
+  const isSent = LTE.smsBox === 'sent';
   const stg = LTE.smsStorage;
-  const stgNote = stg && (stg.max1 || stg.smsc)
+  const stgNote = !isSent && stg && (stg.max1 || stg.smsc)
     ? `<div class="note ${stg.full_warn ? 'err' : 'info'}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
          <span>${stg.full_warn ? '<b>Bộ nhớ SMS ĐẦY — xóa bớt tin cũ để nhận tin mới.</b> · ' : ''}Bộ nhớ: <b>${esc(stg.mem1 || 'SIM')} (${stg.used1}/${stg.max1})</b>${stg.smsc ? ` · SMSC: <b class="mono">${esc(stg.smsc)}</b>` : ''}</span>
          <button class="btn s a n" onclick="lteFixSms()">Sửa lỗi SMS</button>
        </div>` : '';
-  const items = list.map(m => `<div class="item">
+  const inboxItems = inbox.map(m => `<div class="item">
     <div class="ih" style="justify-content:space-between">
       <div><b>${esc(m.sender || 'Không rõ')}</b> ${m.unread ? '<span class="tag g">Mới</span>' : ''} <span class="mono mute" style="font-size:11.5px;margin-left:6px">${esc(m.time || '')}</span></div>
       <button class="btn s r n" onclick="lteSmsDel('${esc(m.index)}','${esc(m.storage || '')}')">Xóa</button>
+    </div>
+    <div style="white-space:pre-wrap;word-break:break-word;font-size:13.5px">${esc(m.text || '')}</div>
+  </div>`).join('');
+
+  const sentItems = sent.map(m => `<div class="item">
+    <div class="ih" style="justify-content:space-between">
+      <div><span class="mute">Tới:</span> <b>${esc(m.to || 'Không rõ')}</b> <span class="tag b">${esc(m.status || 'Đã gửi')}</span> <span class="mono mute" style="font-size:11.5px;margin-left:6px">${esc(m.time || '')}</span></div>
+      <button class="btn s r n" onclick="lteSmsSentDel('${esc(m.id || '')}')">Xóa</button>
     </div>
     <div style="white-space:pre-wrap;word-break:break-word;font-size:13.5px">${esc(m.text || '')}</div>
   </div>`).join('');
@@ -263,15 +291,22 @@ function lteSmsHTML() {
     </div>
   </div>
   <div class="card">
-    <h2>Hộp thư SMS (${list.length})
+    <h2>
       <span class="row n" style="gap:6px">
-        <button class="btn s b n" ${LTE.smsBusy ? 'disabled' : ''} onclick="lteSmsLoad()">${LTE.smsBusy ? 'Đang tải…' : 'Tải hộp thư'}</button>
-        ${list.length ? `<button class="btn s r n" onclick="lteSmsDel('all')">Xóa tất cả</button>` : ''}
+        <button class="btn s ${!isSent ? '' : 'g'} n" onclick="LTE.smsBox='inbox';render()">Hộp thư đến (${inbox.length})</button>
+        <button class="btn s ${isSent ? '' : 'g'} n" onclick="LTE.smsBox='sent';render()">Hộp thư đi (${sent.length})</button>
+      </span>
+      <span class="row n" style="gap:6px">
+        <button class="btn s b n" ${LTE.smsBusy ? 'disabled' : ''} onclick="lteSmsLoad()">${LTE.smsBusy ? 'Đang tải…' : 'Tải lại'}</button>
+        ${!isSent && inbox.length ? `<button class="btn s r n" onclick="lteSmsDel('all')">Xóa thư đến</button>` : ''}
+        ${isSent && sent.length ? `<button class="btn s r n" onclick="lteSmsSentDel('all')">Xóa thư đi</button>` : ''}
       </span>
     </h2>
     ${stgNote}
-    ${LTE.smsErr ? `<div class="note">${esc(LTE.smsErr)}</div>` : ''}
-    ${items || '<span class="mute">Chưa có tin nhắn nào (bấm Tải hộp thư).</span>'}
+    ${!isSent && LTE.smsErr ? `<div class="note">${esc(LTE.smsErr)}</div>` : ''}
+    ${isSent
+      ? (sentItems || '<span class="mute">Chưa có tin nhắn đã gửi nào.</span>')
+      : (inboxItems || '<span class="mute">Chưa có tin nhắn đến nào (bấm Tải lại).</span>')}
   </div>`;
 }
 
@@ -404,17 +439,22 @@ async function lteInstall(kind) { const r = await go('lte_install', { kind }, { 
 async function lteSmsLoad() {
   LTE.smsBusy = true; LTE.smsErr = ''; if (page === 'wan') render();
   const r = await call('/api/do', { a: 'lte_sms_list' }).catch(() => null);
-  if (r && r.ok) { LTE.sms = r.messages || []; LTE.smsStorage = r.storage || null; }
-  else { LTE.sms = []; LTE.smsErr = (r && r.error) || 'Không đọc được SMS'; }
+  if (r && r.ok) { LTE.sms = r.messages || []; LTE.sent = r.sent || []; LTE.smsStorage = r.storage || null; }
+  else { LTE.sms = []; LTE.sent = (r && r.sent) || LTE.sent || []; LTE.smsErr = (r && r.error) || 'Không đọc được SMS'; }
   LTE.smsBusy = false; if (page === 'wan') render();
 }
 async function lteSmsSend() {
   const phone = val('sms_to'), text = val('sms_txt');
   if (!phone || !text) return toast('Nhập đủ số điện thoại và nội dung', true);
   const r = await go('lte_sms_send', { phone, text }, { reload: false });
-  if (r && r.ok && $('#sms_txt')) $('#sms_txt').value = '';
+  if (r && r.ok) {
+    if ($('#sms_txt')) $('#sms_txt').value = '';
+    LTE.smsBox = 'sent';
+    lteSmsLoad();
+  }
 }
-async function lteSmsDel(index, storage = '') { const r = await go('lte_sms_del', { index, storage }, { ask: index === 'all' ? 'Xóa toàn bộ tin nhắn SMS?' : 'Xóa tin nhắn này?', reload: false }); if (r && r.ok) lteSmsLoad(); }
+async function lteSmsDel(index, storage = '') { const r = await go('lte_sms_del', { index, storage }, { ask: index === 'all' ? 'Xóa toàn bộ tin nhắn đến?' : 'Xóa tin nhắn này?', reload: false }); if (r && r.ok) lteSmsLoad(); }
+async function lteSmsSentDel(id) { const r = await go('lte_sms_sent_del', { id }, { ask: id === 'all' ? 'Xóa toàn bộ hộp thư đi?' : 'Xóa tin nhắn này khỏi hộp thư đi?', reload: false }); if (r && r.ok) lteSmsLoad(); }
 async function lteDiag() { LTE.diagBusy = true; render(); const r = await call('/api/do', { a: 'lte_diag' }).catch(() => null); LTE.diagBusy = false; if (r && r.ok) LTE.diag = r; render(); }
 async function lteFixConn() { const r = await go('lte_fix_conn', {}, { reload: false }); if (r && r.ok) lteWatchConn(26); }
 async function lteFixSms() { const r = await go('lte_fix_sms', {}, { reload: false }); if (r && r.ok) setTimeout(lteSmsLoad, 3500); }

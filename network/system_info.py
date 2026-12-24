@@ -233,6 +233,8 @@ def act_wan(d):
     if pr not in ('dhcp', 'pppoe'):
         return bad("Chỉ hỗ trợ DHCP hoặc PPPoE")
     uci('set', f'network.wan.proto={pr}')
+    uci('set', 'network.wan.metric=10')
+    uci('set', 'network.wan.defaultroute=1')
     if pr == 'pppoe':
         user = str(d.get('user', '')).strip()
         pw = str(d.get('pass', ''))
@@ -247,10 +249,59 @@ def act_wan(d):
     else:
         uci('delete', 'network.wan.username')
         uci('delete', 'network.wan.password')
+    if uci('get', 'network.wwan') == 'interface':
+        uci('set', 'network.wwan.metric=50')
+        uci('set', 'network.wwan.defaultroute=0')
     uci('commit', 'network')
-    later("/etc/init.d/network reload && ifup wan", 1)
+    pd = load_proxy_data()
+    pd['settings']['internet_mode'] = pr
+    save_proxy_data(pd)
+    later("ifdown wwan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wan", 1)
     reapply_later(18)
-    return good("Đã lưu cấu hình WAN " + pr.upper() + ", đang kết nối lại…")
+    return good("Đã chuyển sang đầu vào WAN " + pr.upper() + ", đang kết nối…")
+
+
+def act_wan_mode(d):
+    """Chủ động chọn phương thức kết nối Internet ưu tiên: Card 4G, USB 4G, WAN DHCP hoặc WAN PPPoE."""
+    from proxy.engine import reapply_later
+
+    mode = str(d.get('mode', '')).strip().lower()
+    if mode not in ('card4g', 'usb4g', 'dhcp', 'pppoe'):
+        return bad("Phương thức kết nối không hợp lệ")
+
+    pd = load_proxy_data()
+    pd['settings']['internet_mode'] = mode
+    save_proxy_data(pd)
+
+    if mode in ('dhcp', 'pppoe'):
+        if mode == 'pppoe' and not uci('get', 'network.wan.username'):
+            return good("Đã chọn chế độ WAN PPPoE — hãy nhập tài khoản/mật khẩu rồi bấm Lưu & Quay PPPoE")
+        uci('set', f'network.wan.proto={mode}')
+        uci('set', 'network.wan.metric=10')
+        uci('set', 'network.wan.defaultroute=1')
+        if uci('get', 'network.wwan') == 'interface':
+            uci('set', 'network.wwan.metric=50')
+            uci('set', 'network.wwan.defaultroute=0')
+        uci('commit', 'network')
+        later("ifdown wwan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wan", 1)
+        reapply_later(18)
+        return good(f"Đã chọn đầu vào Internet: WAN {mode.upper()}")
+
+    # Chế độ Card 4G hoặc USB 4G: ưu tiên wwan làm đường mạng chính (metric=10), hạ WAN cáp xuống dự phòng
+    if uci('get', 'network.wan') == 'interface':
+        uci('set', 'network.wan.metric=50')
+        uci('set', 'network.wan.defaultroute=0')
+    if uci('get', 'network.wwan') == 'interface':
+        uci('set', 'network.wwan.metric=10')
+        uci('set', 'network.wwan.defaultroute=1')
+        uci('commit', 'network')
+        later("ifdown wan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wwan", 1)
+        reapply_later(18)
+        label = 'Card 4G' if mode == 'card4g' else 'USB 4G'
+        return good(f"Đã chọn đầu vào Internet ưu tiên: {label}")
+    uci('commit', 'network')
+    label = 'Card 4G' if mode == 'card4g' else 'USB 4G'
+    return good(f"Đã chọn chế độ {label} — hãy kiểm tra cấu hình và bấm Lưu & Kết nối 4G")
 
 
 def act_lan(d):
