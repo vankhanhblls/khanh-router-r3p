@@ -33,10 +33,12 @@ from proxy.engine import (
     act_proxy_link,
     act_proxy_links,
     act_proxy_save,
-    act_rule,
-    act_rule_del,
     act_settings,
+    act_sub_add,
+    act_sub_del,
+    act_sub_update,
     act_tcp_all,
+    act_vpn_toggle,
     apply_all,
     reapply_later,
 )
@@ -64,7 +66,7 @@ ACTIONS = {
     'lan': act_lan,
     'wifi_save': act_wifi_save,
     'block': act_block,
-    # VPN & Định tuyến
+    # VPN toàn hệ thống & Link Sub VPN
     'vpn_save': act_proxy_save,
     'vpn_del': act_proxy_del,
     'vpn_links': act_proxy_links,
@@ -74,8 +76,10 @@ ACTIONS = {
     'vpn_export': act_proxy_export,
     'vpn_ping_all': act_tcp_all,
     'vpn_settings': act_settings,
-    'vpn_rule': act_rule,
-    'vpn_rule_del': act_rule_del,
+    'vpn_toggle': act_vpn_toggle,
+    'sub_add': act_sub_add,
+    'sub_del': act_sub_del,
+    'sub_update': act_sub_update,
     'restart_vpn': _act_restart_vpn,
     # Card 4G & USB 4G & SMS
     'lte_scan': act_lte_scan,

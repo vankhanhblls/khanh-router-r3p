@@ -25,6 +25,7 @@ from network.system_info import (
     wan_info,
 )
 from network.wifi import wifi_client_count, wifi_summary
+from proxy.engine import vpn_uptime_sec
 from proxy.xray_mgr import any_xray_running, get_running_proxy_ids
 from web.actions import ACTIONS
 
@@ -119,6 +120,8 @@ def register_routes(app):
         wan_proto = uci('get', 'network.wan.proto') or 'dhcp'
         wan_user = uci('get', 'network.wan.username') or ''
         w_ip = (w.get('ipv4-address') or [{}])[0].get('address', '')
+        rx_tot, tx_tot = read_netdev(aw['dev'] or 'eth0')
+        ram_p, ram_t = get_mem()
         return jsonify(
             ver=VERSION,
             user=a.get('user', 'admin'),
@@ -126,6 +129,7 @@ def register_routes(app):
             first_run_done=bool(a.get('first_run_done')),
             defaults={"user": "admin", "pass": "admin", "wifi": DEFAULT_WIFI_SSID, "wifi_pass": DEFAULT_WIFI_PASS, "ip": DEFAULT_LAN_IP},
             time={"now": format_gmt7(), "synced": bool(TIME_STATE['synced']), "source": TIME_STATE['source'], "tz": TIME_STATE['tz']},
+            sys={"uptime": get_uptime(), "temp": get_temp(), "ram": ram_p, "ram_t": ram_t, "rx_total": rx_tot, "tx_total": tx_tot},
             wan={
                 "active_name": aw['name'],
                 "up": aw['up'],
@@ -145,6 +149,7 @@ def register_routes(app):
             clients=clients,
             lte_dash=get_lte_dash_cache(),
             vpn_running=any_xray_running(),
+            vpn_uptime=vpn_uptime_sec(),
             running_proxies=running_ids,
             data=pd,
             csrf=ensure_csrf(),
@@ -173,6 +178,8 @@ def register_routes(app):
             ram_t=ram_t,
             rx=int(rx_s),
             tx=int(tx_s),
+            rx_total=rx_tot,
+            tx_total=tx_tot,
             uptime=get_uptime(),
             temp=get_temp(),
             conns=get_conns(),
@@ -182,6 +189,7 @@ def register_routes(app):
             wan_name=aw['name'],
             wan_ip=aw['ip'],
             vpn_running=any_xray_running(),
+            vpn_uptime=vpn_uptime_sec(),
             time=format_gmt7(),
             time_source=TIME_STATE['source'],
             lte_dash=get_lte_dash_cache(),

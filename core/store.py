@@ -179,6 +179,7 @@ def load_proxy_data():
         existed = os.path.exists(PROXY_DB) and bool(d)
         for k, v in (
             ("proxies", []),
+            ("subs", []),
             ("rules", {}),
             ("wifi_proxies", {}),
             ("blocked", []),

@@ -211,6 +211,63 @@ class TestKhanhOsLite(unittest.TestCase):
             if m:
                 self.fail(f'Phát hiện từ không hợp lệ {m.group(0)!r} trong {uf.name}')
 
+    def test_07_sub_vpn_whole_system_anti_leak_and_developer_info(self):
+        """Kiểm tra v13.0.0: Link Sub VPN, VPN toàn hệ thống (không gán lẻ thiết bị), Chặn DNS Leak & IP Leak, và Thông tin nhà phát triển."""
+        import proxy.engine as eng
+        import proxy.firewall as fw
+        import network.system_info as si
+        from core.store import load_proxy_data, save_proxy_data
+        from web.actions import ACTIONS
+
+        for a in ('sub_add', 'sub_del', 'sub_update', 'vpn_toggle'):
+            self.assertIn(a, ACTIONS)
+        self.assertNotIn('vpn_rule', ACTIONS)
+
+        # 1. Thêm Link Sub VPN
+        fake_items = [{"name": "Sub-VN-1", "type": "vless", "ip": "1.1.1.1", "port": "443", "uuid": "11111111-1111-1111-1111-111111111111"}]
+        with patch.object(eng, 'parse_sub', return_value=(fake_items, 'Trực tiếp')):
+            r = eng.act_sub_add({'url': 'https://example.com/sub.txt', 'auto': True})
+            self.assertTrue(r['ok'])
+            d = load_proxy_data()
+            self.assertEqual(len(d['subs']), 1)
+            self.assertEqual(len(d['proxies']), 1)
+
+        # 2. Bật VPN toàn hệ thống (act_vpn_toggle) -> tự xóa rules lẻ & bật chống rò rỉ DNS/IP!
+        d = load_proxy_data()
+        d['rules']['AA:BB:CC:DD:EE:01'] = {'ip': '192.168.5.101', 'use_proxy': True, 'proxy_id': d['proxies'][0]['id']}
+        save_proxy_data(d)
+        with patch.object(eng, 'apply_all', return_value={'ready_pids': {d['proxies'][0]['id']}, 'failed_pids': set()}):
+            rt = eng.act_vpn_toggle({'on': True})
+            self.assertTrue(rt['ok'])
+        d2 = load_proxy_data()
+        self.assertTrue(d2['settings']['global_on'])
+        self.assertEqual(d2['rules'], {})
+
+        # 3. Kiểm tra firewall chống DNS Leak (chặn TCP/UDP 53 & 853) + Chống lộ IP (STUN/WebRTC + TCP REJECT)
+        cmds = []
+        pid = d2['proxies'][0]['id']
+        with patch.object(fw, 'run_batch', side_effect=lambda c: cmds.extend(c) or 0), \
+             patch.object(fw, 'run_cmd', return_value=''), \
+             patch.object(si, 'all_seen_devices', return_value=[]), \
+             patch.object(si, 'lan_net', return_value=('192.168.5', '192.168.5.1')), \
+             patch.object(si, 'has_tproxy', return_value=False), \
+             patch.object(si, 'has_ipset', return_value=False), \
+             patch.object(si, 'has_ipt_ext', return_value=True):
+            fw.sync_iptables(d2, {pid: {'web': 10000, 'dns': 10001, 'udp': 20000}}, {pid})
+        joined = '\n'.join(cmds)
+        self.assertIn('-p tcp --dport 53', joined)
+        self.assertIn('-p udp --dport 53', joined)
+        self.assertIn('-p tcp --dport 853', joined)
+        self.assertIn('-p udp --dport 853', joined)
+        self.assertIn('3478,3479,5349,5350,19302:19309', joined)
+
+        # 4. Kiểm tra thông tin nhà phát triển Văn Khánh & Donate MB Bank trong UI
+        ui_txt = pathlib.Path(ROOT, 'static', 'js', 'views_vpn_net.js').read_text(encoding='utf-8')
+        self.assertIn('Văn Khánh', ui_txt)
+        self.assertIn('https://www.facebook.com/vankhanhdigital/', ui_txt)
+        self.assertIn('0325456250', ui_txt)
+        self.assertIn('MB Bank', ui_txt)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

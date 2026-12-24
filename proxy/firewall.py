@@ -631,14 +631,16 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
     def _add_active_killswitch(m_expr):
         # 1. Cắt mọi kết nối TCP đi thẳng WAN (chống rò kết nối ESTABLISHED cũ + chống rò khi NAT trượt)
         fwd_rules.append(f"{m_expr} -p tcp {rej_tcp}")
-        # 2. Chặn DNS UDP 53, QUIC 443, DoQ 853 ra WAN
+        # 2. Chặn DNS Leak tuyệt đối: khóa TCP/UDP 53, DoT/DoQ 853, QUIC 443 đi thẳng WAN
         fwd_rules.append(f"{m_expr} -p udp --dport 53 {rej_udp}")
+        fwd_rules.append(f"{m_expr} -p tcp --dport 53 {rej_tcp}")
         fwd_rules.append(f"{m_expr} -p udp --dport 443 {rej_udp}")
         fwd_rules.append(f"{m_expr} -p udp --dport 853 {rej_udp}")
-        # 3. Nếu UDP qua TPROXY hoặc Chặn UDP: chặn mọi UDP lọt ra FORWARD
+        fwd_rules.append(f"{m_expr} -p tcp --dport 853 {rej_tcp}")
+        # 3. Chống lộ IP gốc qua UDP / WebRTC STUN
         if udp_mode in ('tproxy', 'block'):
             fwd_rules.append(f"{m_expr} -p udp {rej_udp}")
-        elif webrtc_all or m_expr in webrtc_matches:
+        elif webrtc_all or s.get('anti_ip_leak', True) or m_expr in webrtc_matches:
             fwd_rules.append(f"{m_expr} -p udp -m multiport --dports {STUN_PORTS} -j DROP")
 
     def _add_dead_killswitch(m_expr):

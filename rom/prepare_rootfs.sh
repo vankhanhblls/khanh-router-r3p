@@ -70,7 +70,7 @@ cat << EOF > "$OUT_DIR/etc/banner"
  | . \\|  _  |/ ___ \\| |\\  |  _  | | |_| |___) |
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_|  \\___/|____/
 
-  KHANH OS v${VER:-12.0.0} — Lite 4G & VPN Edition (Xiaomi R3P)
+  KHANH OS v${VER:-13.0.0} — Lite 4G & VPN Edition (Xiaomi R3P)
   Web: http://192.168.5.1 · Login: admin / admin · Wi-Fi: KHANH
  ---------------------------------------------------------------
 EOF

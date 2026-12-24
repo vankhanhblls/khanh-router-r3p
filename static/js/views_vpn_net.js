@@ -1,20 +1,43 @@
-// VPN Manager, Wi-Fi (KHANH) & LAN / GMT+7 System Settings
+// VPN Toàn hệ thống (+ Link Sub VPN + Chặn DNS Leak & Chống lộ IP gốc), LAN, Wi-Fi, Hệ thống & Thông tin nhà phát triển
 
-let VPN_TAB = 'links'; // 'links' | 'vpn' | 'proxy'
+let VPN_TAB = 'sub'; // 'sub' | 'links' | 'vpn' | 'proxy'
 let VPN_EDIT = null;
 const NETS = ['tcp', 'ws', 'grpc', 'h2', 'httpupgrade', 'xhttp'];
 const FPS = ['', 'chrome', 'firefox', 'safari', 'ios', 'android', 'edge', 'random'];
 const opt = (a, cur) => a.map(x => `<option ${x === cur ? 'selected' : ''}>${x}</option>`).join('');
 
 function vVpn() {
-  const d = S.data || {}, st = d.settings || {}, pxs = d.proxies || [];
+  const d = S.data || {}, st = d.settings || {}, pxs = d.proxies || [], subs = d.subs || [];
   const e = VPN_EDIT ? pxs.find(x => x.id === VPN_EDIT) : null;
+  const antiDns = st.anti_dns_leak !== false;
+  const antiIp = st.anti_ip_leak !== false;
+
+  const subList = subs.map((s, i) => `<div class="item">
+    <div class="mono mute" style="word-break:break-all;margin-bottom:6px">${esc(s.url)}</div>
+    <div class="ib">
+      ${s.auto ? '<span class="tag g">Tự cập nhật 24h</span>' : '<span class="tag">Thủ công</span>'}
+      ${s.via ? `<span class="tag b">${esc(s.via)}</span>` : ''}
+      <span class="mute">Cập nhật: ${ts2str(s.last_up)}</span>
+    </div>
+    <div class="row" style="gap:6px">
+      <button class="btn s b n" onclick="go('sub_update',{url:'${esc(s.url)}'})">Cập nhật ngay</button>
+      <button class="btn s r n" onclick="go('sub_del',{url:'${esc(s.url)}'},{ask:'Xóa Link Sub và các máy chủ thuộc link này?'})">Xóa Sub</button>
+    </div>
+  </div>`).join('');
 
   const formHtml = {
+    sub: `<label>Link Subscription VPN (VMess / VLESS / Proxy)</label>
+      <p class="hint" style="margin:0 0 10px">Tự động nhập toàn bộ máy chủ từ Link Sub. Nếu SIM 4G không có data nền, hệ thống tự mượn VPN đang sống trong kho để tải Link Sub.</p>
+      <div class="row" style="margin-bottom:12px">
+        <input id="sub_url" placeholder="https://example.com/sub/...">
+        <label class="chk n" style="margin:0"><input type="checkbox" id="sub_auto" checked>Tự cập nhật (24h)</label>
+        <button class="btn n" onclick="go('sub_add',{url:val('sub_url'),auto:val('sub_auto')})">Thêm Link Sub</button>
+      </div>
+      ${subList || '<span class="mute">Chưa có Link Sub VPN nào.</span>'}`,
     links: `<label>Dán link vless:// hoặc vmess:// (mỗi dòng 1 link)</label>
       <textarea id="vl_txt" rows="4" placeholder="vless://uuid@host:443?type=ws&security=tls&sni=example.com#TenVPN"></textarea>
       <div class="row" style="margin-top:10px"><button class="btn n" onclick="go('vpn_links',{text:val('vl_txt')})">Nhập danh sách VPN</button></div>`,
-    vpn: `<div class="grid g3">
+    vpn: `<div class="grid g3" style="margin-bottom:0">
       <div><label>Tên</label><input id="vn" value="${esc(e?.name)}"></div>
       <div><label>Giao thức</label><select id="vt">${opt(['vless', 'vmess'], e?.type || 'vless')}</select></div>
       <div><label>Máy chủ (IP / Domain)</label><input id="vi" value="${esc(e?.ip)}"></div>
@@ -33,7 +56,7 @@ function vVpn() {
     </div>
     <label class="chk" style="margin-top:10px"><input type="checkbox" id="vins" ${(!e || e.insecure !== 'false') ? 'checked' : ''}>Bỏ qua kiểm tra chứng chỉ TLS (allowInsecure)</label>
     <div class="row"><button class="btn n" onclick="saveVpnItem()">${e ? 'Cập nhật VPN' : 'Lưu cấu hình VPN'}</button>${e ? `<button class="btn g n" onclick="VPN_EDIT=null;render()">Hủy</button>` : ''}</div>`,
-    proxy: `<div class="grid g3">
+    proxy: `<div class="grid g3" style="margin-bottom:0">
       <div><label>Tên Proxy</label><input id="pn" value="${esc(e?.name)}"></div>
       <div><label>Giao thức</label><select id="pt">${opt(['socks5', 'http', 'https', 'socks4'], e?.type || 'socks5')}</select></div>
       <div><label>IP / Host</label><input id="pi" value="${esc(e?.ip)}"></div>
@@ -47,21 +70,22 @@ function vVpn() {
   const rows = pxs.map(p => {
     const isMain = st.global_on && st.global_proxy === p.id;
     const stHtml = p.status === 'Live'
-      ? `<span style="color:var(--ok)">● ${esc(p.ping)}</span> <span class="mute">${esc(p.country || '')}</span> <span class="mono mute">${esc(p.ip_out || '')}</span>`
-      : (p.status === 'Die' ? '<span style="color:var(--red)">● Không phản hồi</span>' : '<span class="mute">○ Chưa kiểm tra</span>');
+      ? `<span style="color:var(--ok);font-weight:600">● ${esc(p.ping)}</span> <span class="mute">${esc(p.country || '')}</span> <span class="mono mute">${esc(p.ip_out || '')}</span>${p.dns_ip ? ` <span class="tag ${p.dns_match ? 'g' : 'a'}">${p.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
+      : (p.status === 'Die' ? '<span style="color:var(--red);font-weight:600">● Không phản hồi</span>' : '<span class="mute">○ Chưa kiểm tra</span>');
     return `<div class="item">
       <div class="ih" style="justify-content:space-between">
         <div class="row n" style="gap:6px">
           <b>${esc(p.name)}</b>
           <span class="tag b">${esc(p.type.toUpperCase())}</span>
-          ${isMain ? '<span class="tag g">Đang dùng toàn mạng</span>' : ''}
+          ${p.sub_url ? '<span class="tag">Sub</span>' : ''}
+          ${isMain ? '<span class="tag g">Đang chạy toàn hệ thống</span>' : ''}
         </div>
         <span class="mono mute">${esc(p.ip)}:${esc(p.port)}</span>
       </div>
       <div class="ib" id="vi_${p.id}">${stHtml}</div>
       <div class="row" style="gap:6px">
-        <button class="btn s ${isMain ? 'r' : ''} n" onclick="vpnQuickGlobal('${p.id}',${!isMain})">${isMain ? 'Tắt toàn mạng' : 'Chạy toàn mạng'}</button>
-        <button class="btn s g n" onclick="vpnTestOne('${p.id}')">Test ping</button>
+        <button class="btn s ${isMain ? 'r' : 'ok'} n" onclick="vpnQuickGlobal('${p.id}',${!isMain})">${isMain ? 'Ngắt VPN' : 'Kết nối VPN này'}</button>
+        <button class="btn s b n" onclick="vpnTestOne('${p.id}')">Test ping + DNS</button>
         <button class="btn s g n" onclick="vpnCopyLink('${p.id}')">Sao chép link</button>
         <button class="btn s a n" onclick="VPN_EDIT='${p.id}';VPN_TAB='${['vmess', 'vless'].includes(p.type) ? 'vpn' : 'proxy'}';render();scrollTo(0,0)">Sửa</button>
         <button class="btn s r n" onclick="go('vpn_del',{id:'${p.id}'},{ask:'Xóa máy chủ VPN này?'})">Xóa</button>
@@ -71,34 +95,49 @@ function vVpn() {
 
   return `
   <div class="card">
-    <h2>Chế độ VPN toàn mạng &amp; Chống rò rỉ
-      <span class="pill n ${S.vpn_running ? 'acc' : ''}">${S.vpn_running ? 'VPN Đang chạy' : 'VPN Đang tắt'}</span>
+    <h2><span class="ch-ic">${ico('vpn', 18)} VPN toàn hệ thống &amp; Chống rò rỉ DNS / IP gốc</span>
+      <span class="tag ${S.vpn_running ? 'g' : ''}">${S.vpn_running ? 'VPN Đang kết nối' : 'VPN Đang tắt'}</span>
     </h2>
-    <div class="grid g2">
+    <p class="hint" style="margin:0 0 12px">Khi bật, <b>toàn bộ thiết bị Wi-Fi và LAN</b> đều tự động đi chung qua đường hầm VPN đã chọn (không cần gán lẻ từng máy).</p>
+    <div class="grid g2" style="margin-bottom:0">
       <div>
-        <label class="chk"><input type="checkbox" id="vg_on" ${st.global_on ? 'checked' : ''}>Bật VPN cho toàn bộ thiết bị kết nối vào router</label>
-        <div class="f"><label>Máy chủ VPN chính</label>
+        <label class="chk"><input type="checkbox" id="vg_on" ${st.global_on ? 'checked' : ''}>Bật VPN toàn hệ thống</label>
+        <div class="f"><label>Máy chủ VPN đang dùng</label>
           <select id="vg_px"><option value="">— Chọn máy chủ VPN —</option>${pxs.map(p => `<option value="${p.id}" ${p.id === st.global_proxy ? 'selected' : ''}>${esc(p.name)} (${esc(p.type.toUpperCase())})</option>`).join('')}</select>
         </div>
       </div>
       <div>
-        <div class="f"><label>Chế độ DNS</label>
-          <select id="vg_dns"><option value="exit" ${st.dns_mode === 'exit' ? 'selected' : ''}>Theo IP thoát VPN (khuyên dùng — chống lộ DNS)</option><option value="custom" ${st.dns_mode === 'custom' ? 'selected' : ''}>DNS cố định qua VPN (1.1.1.1)</option></select>
+        <div class="f"><label>Xử lý UDP chống lộ IP</label>
+          <select id="vg_udp">
+            <option value="direct" ${st.udp_mode !== 'block' ? 'selected' : ''}>Chặn WebRTC / STUN / QUIC (mượt gọi video &amp; game)</option>
+            <option value="block" ${st.udp_mode === 'block' ? 'selected' : ''}>Chặn toàn bộ UDP ngoài VPN (ẩn IP gốc tuyệt đối)</option>
+          </select>
         </div>
         <label class="chk"><input type="checkbox" id="vg_mux" ${st.mux ? 'checked' : ''}>Bật Mux (tăng tốc duyệt web nhiều kết nối nhỏ)</label>
       </div>
     </div>
-    <p class="hint" style="margin:0 0 12px">Tự động khóa chống rò rỉ IPv6, chặn QUIC (UDP 443) và tối ưu khung gói TCP cho mạng 4G. Nếu muốn chỉ 1 máy đi VPN, hãy tắt Toàn mạng và chọn ở bảng Thiết bị ngoài Trang chủ.</p>
-    <div class="row">
+
+    <div class="shield-grid">
+      <div class="shield-item ${antiDns ? 'on' : ''}">
+        <label class="chk" style="margin:0"><input type="checkbox" id="vg_adns" ${antiDns ? 'checked' : ''}><b>Chặn DNS Leak (rò rỉ DNS)</b></label>
+        <small>Ép toàn bộ truy vấn DNS (cổng 53/853) đi qua đường hầm VPN theo IP thoát, chặn hoàn toàn DNS nhà mạng &amp; IPv6 DNS.</small>
+      </div>
+      <div class="shield-item ${antiIp ? 'on' : ''}">
+        <label class="chk" style="margin:0"><input type="checkbox" id="vg_aip" ${antiIp ? 'checked' : ''}><b>Chống lộ IP gốc (Kill-Switch)</b></label>
+        <small>Khóa Internet ngay lập tức nếu VPN mất kết nối (Fail-Closed), chặn IPv6, chặn QUIC (UDP 443) và WebRTC/STUN.</small>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:8px">
       <button class="btn n" onclick="saveVpnGlobal()">Lưu &amp; Áp dụng VPN</button>
       <button class="btn g n" onclick="go('restart_vpn',{})">Khởi động lại VPN</button>
     </div>
   </div>
 
   <div class="card">
-    <h2>Thêm máy chủ VPN / Proxy</h2>
+    <h2>Thêm máy chủ &amp; Link Sub VPN</h2>
     <div class="tabs">
-      ${[['links', 'Dán link VLESS / VMess'], ['vpn', 'Nhập chi tiết VPN'], ['proxy', 'HTTP / SOCKS5']].map(t => `<button class="btn s ${VPN_TAB === t[0] ? '' : 'g'} n" onclick="VPN_TAB='${t[0]}';VPN_EDIT=null;render()">${t[1]}</button>`).join('')}
+      ${[['sub', 'Link Sub VPN'], ['links', 'Dán link VLESS / VMess'], ['vpn', 'Nhập chi tiết VPN'], ['proxy', 'HTTP / SOCKS5']].map(t => `<button class="btn s ${VPN_TAB === t[0] ? '' : 'g'} n" onclick="VPN_TAB='${t[0]}';VPN_EDIT=null;render()">${t[1]}</button>`).join('')}
     </div>
     ${formHtml}
   </div>
@@ -107,22 +146,27 @@ function vVpn() {
     <h2>Danh sách máy chủ (${pxs.length})
       <span class="row n" style="gap:6px">
         <button class="btn s g n" onclick="go('vpn_ping_all',{})">Ping tất cả</button>
-        <button class="btn s g n" onclick="vpnTestAll()">Test chi tiết tất cả</button>
+        <button class="btn s b n" onclick="vpnTestAll()">Test + DNS tất cả</button>
         <button class="btn s r n" onclick="go('vpn_clean',{},{ask:'Xóa các máy chủ không phản hồi?'})">Dọn server chết</button>
       </span>
     </h2>
-    ${rows || '<span class="mute">Chưa có máy chủ VPN nào. Hãy dán link vless:// hoặc vmess:// ở phía trên.</span>'}
+    ${rows || '<span class="mute">Chưa có máy chủ VPN nào. Hãy thêm Link Sub VPN hoặc dán link vless:// / vmess:// ở phía trên.</span>'}
   </div>`;
 }
 
 function saveVpnGlobal() {
+  const antiDns = !!val('vg_adns');
+  const antiIp = !!val('vg_aip');
   go('vpn_settings', {
-    global_on: val('vg_on'),
+    global_on: !!val('vg_on'),
     global_proxy: val('vg_px'),
-    dns_mode: val('vg_dns'),
+    dns_mode: antiDns ? 'exit' : 'custom',
     dns_custom: '1.1.1.1',
-    udp_mode: 'direct',
-    mux: val('vg_mux'),
+    anti_dns_leak: antiDns,
+    anti_ip_leak: antiIp,
+    webrtc_all: antiIp,
+    udp_mode: val('vg_udp') || 'direct',
+    mux: !!val('vg_mux'),
     block_domains: '',
     direct_domains: '',
     direct_ips: '',
@@ -135,9 +179,12 @@ function vpnQuickGlobal(pid, on) {
   go('vpn_settings', {
     global_on: !!on,
     global_proxy: on ? pid : (st.global_proxy || ''),
-    dns_mode: st.dns_mode || 'exit',
+    dns_mode: st.anti_dns_leak !== false ? 'exit' : 'custom',
     dns_custom: st.dns_custom || '1.1.1.1',
-    udp_mode: 'direct',
+    anti_dns_leak: st.anti_dns_leak !== false,
+    anti_ip_leak: st.anti_ip_leak !== false,
+    webrtc_all: st.anti_ip_leak !== false,
+    udp_mode: st.udp_mode || 'direct',
     mux: !!st.mux,
     block_domains: '',
     direct_domains: '',
@@ -164,22 +211,59 @@ function saveProxyItem() {
 
 async function vpnTestOne(id) {
   const el = $('#vi_' + id);
-  if (el) el.innerHTML = '<span style="color:var(--amb)">Đang đo độ trễ thực tế…</span>';
+  if (el) el.innerHTML = '<span style="color:var(--amb)">Đang đo ping &amp; kiểm tra rò rỉ DNS…</span>';
   try {
     const r = await call('/api/check_vpn/' + id);
     const p = (S.data.proxies || []).find(x => x.id === id);
     if (p) Object.assign(p, r);
     if (el) {
       el.innerHTML = r.status === 'Live'
-        ? `<span style="color:var(--ok)">● ${esc(r.ping)}</span> <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>`
-        : '<span style="color:var(--red)">● Không phản hồi</span>';
+        ? `<span style="color:var(--ok);font-weight:600">● ${esc(r.ping)}</span> <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>${r.dns_ip ? ` <span class="tag ${r.dns_match ? 'g' : 'a'}">${r.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
+        : '<span style="color:var(--red);font-weight:600">● Không phản hồi</span>';
     }
   } catch (e) {}
 }
 async function vpnTestAll() { for (const p of (S.data.proxies || [])) await vpnTestOne(p.id); }
 async function vpnCopyLink(id) { const r = await go('vpn_link', { id }, { reload: false }); if (r && r.link) copyText(r.link, 'Link VPN'); }
 
-// ---- Cài đặt Wi-Fi (KHANH / KHANH_5G) ----
+// ---- Mạng nội bộ (LAN) + Danh sách thiết bị ----
+function vLan() {
+  const l = S.lan || {}, devs = S.clients || [], blkList = (S.data && S.data.blocked) || [];
+  const rows = devs.map(c => {
+    const blk = blkList.includes(c.mac);
+    return `<tr>
+      <td><b>${esc(c.name || 'Thiết bị')}</b></td>
+      <td class="mono">${esc(c.ip)}</td>
+      <td class="mono mute">${esc(c.mac)}</td>
+      <td>${blk ? '<span class="tag r">Đang chặn</span>' : '<span class="tag g">Đang kết nối</span>'}</td>
+      <td><button class="btn s ${blk ? 'ok' : 'r'} n" onclick="go('block',{mac:'${c.mac}'})">${blk ? 'Bỏ chặn' : 'Chặn mạng'}</button></td>
+    </tr>`;
+  }).join('');
+
+  return `<div class="card">
+    <h2><span class="ch-ic">${ico('lan', 18)} Cài đặt Mạng nội bộ (LAN)</span></h2>
+    <div class="grid g4" style="margin-bottom:0">
+      <div class="f"><label>Địa chỉ IP Router</label><input id="lan_ip" class="mono" value="${esc(l.ip || '192.168.5.1')}"></div>
+      <div class="f"><label>Subnet Mask</label><input id="lan_mask" class="mono" value="${esc(l.mask || '255.255.255.0')}"></div>
+      <div class="f"><label>DHCP bắt đầu từ (.x)</label><input id="lan_st" type="number" inputmode="numeric" value="${esc(l.dhcp_start || 100)}"></div>
+      <div class="f"><label>Số lượng IP cấp</label><input id="lan_lm" type="number" inputmode="numeric" value="${esc(l.dhcp_limit || 150)}"></div>
+    </div>
+    <div class="f"><label>DNS tùy chỉnh (trống = tự động)</label><input id="lan_dns" class="mono" value="${esc(l.dns || '')}" placeholder="1.1.1.1 8.8.8.8"></div>
+    <button class="btn" onclick="go('lan',{ip:val('lan_ip'),mask:val('lan_mask'),dhcp_start:val('lan_st'),dhcp_limit:val('lan_lm'),dns:val('lan_dns')},{ask:'Lưu cấu hình LAN? Nếu bạn đổi IP, hãy truy cập lại bằng địa chỉ IP mới.'})">Lưu cấu hình LAN</button>
+  </div>
+
+  <div class="card">
+    <h2><span class="ch-ic">${ico('pc', 18)} Thiết bị đang kết nối (${devs.length})</span>
+      <button class="btn s g n" onclick="load()">Làm mới</button>
+    </h2>
+    <div class="tbl"><table>
+      <tr><th>Tên thiết bị</th><th>Địa chỉ IP</th><th>Địa chỉ MAC</th><th>Trạng thái</th><th></th></tr>
+      ${rows || '<tr><td colspan=5 class="mute">Chưa có thiết bị nào kết nối.</td></tr>'}
+    </table></div>
+  </div>`;
+}
+
+// ---- Wi-Fi (KHANH / KHANH_5G) ----
 function vWifi() {
   const list = S.wifi || [];
   const ch2 = ['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'];
@@ -189,10 +273,10 @@ function vWifi() {
     const id = w.radio;
     const chs = w.band === '5g' ? ch5 : ch2;
     return `<div class="card">
-      <h2>Wi-Fi ${w.band === '5g' ? '5 GHz' : '2.4 GHz'} — ${esc(w.ssid)}
+      <h2><span class="ch-ic">${ico('wifi', 18)} Wi-Fi ${w.band === '5g' ? '5 GHz' : '2.4 GHz'} — ${esc(w.ssid)}</span>
         <span class="tag ${w.disabled ? 'r' : 'g'}">${w.disabled ? 'Đang tắt' : 'Đang phát'}</span>
       </h2>
-      <div class="grid g3">
+      <div class="grid g3" style="margin-bottom:0">
         <div><label>Tên Wi-Fi (SSID)</label><input id="wf_s_${id}" value="${esc(w.ssid)}"></div>
         <div><label>Bảo mật</label><select id="wf_e_${id}">${[['psk2', 'WPA2 (Khuyên dùng)'], ['sae', 'WPA3'], ['none', 'Không mật khẩu']].map(x => `<option value="${x[0]}" ${w.enc === x[0] ? 'selected' : ''}>${x[1]}</option>`).join('')}</select></div>
         <div><label>Mật khẩu (≥ 8 ký tự)</label>
@@ -224,30 +308,18 @@ function saveWifiBand(id) {
   }, { ask: 'Lưu cấu hình Wi-Fi? Thiết bị đang nối Wi-Fi sẽ kết nối lại sau vài giây.' });
 }
 
-// ---- LAN & Hệ thống tối giản (IP 192.168.5.1, GMT+7, Mật khẩu, Reboot) ----
-function vLanSys() {
-  const l = S.lan || {}, tm = S.time || {};
+// ---- Hệ thống (GMT+7, Mật khẩu, Điều khiển) ----
+function vSys() {
+  const tm = S.time || {};
   return `<div class="grid g2">
-    <div class="card">
-      <h2>Cài đặt Mạng LAN</h2>
-      <div class="grid g2">
-        <div class="f"><label>Địa chỉ IP Router</label><input id="lan_ip" class="mono" value="${esc(l.ip || '192.168.5.1')}"></div>
-        <div class="f"><label>Subnet Mask</label><input id="lan_mask" class="mono" value="${esc(l.mask || '255.255.255.0')}"></div>
-        <div class="f"><label>DHCP bắt đầu từ (.x)</label><input id="lan_st" type="number" inputmode="numeric" value="${esc(l.dhcp_start || 100)}"></div>
-        <div class="f"><label>Số lượng IP cấp phát</label><input id="lan_lm" type="number" inputmode="numeric" value="${esc(l.dhcp_limit || 150)}"></div>
-      </div>
-      <div class="f"><label>DNS tùy chỉnh (trống = tự động)</label><input id="lan_dns" class="mono" value="${esc(l.dns || '')}" placeholder="1.1.1.1 8.8.8.8"></div>
-      <button class="btn" onclick="go('lan',{ip:val('lan_ip'),mask:val('lan_mask'),dhcp_start:val('lan_st'),dhcp_limit:val('lan_lm'),dns:val('lan_dns')},{ask:'Lưu cấu hình LAN? Nếu đổi IP, hãy truy cập lại bằng địa chỉ IP mới.'})">Lưu cấu hình LAN</button>
-    </div>
-
     <div class="card">
       <h2>Thời gian hệ thống (Cố định GMT+7)</h2>
       <div class="tbl" style="margin-bottom:12px"><table>
         <tr><td class="mute">Giờ hiện tại</td><td class="mono"><b>${esc(tm.now || '—')}</b></td></tr>
-        <tr><td class="mute">Múi giờ bắt buộc</td><td class="mono">GMT+7 (Asia/Ho_Chi_Minh)</td></tr>
-        <tr><td class="mute">Nguồn đồng bộ</td><td><span class="tag ${tm.synced ? 'g' : 'a'}">${esc(tm.source || 'Đang dò tự động')}</span></td></tr>
+        <tr><td class="mute">Múi giờ</td><td class="mono">GMT+7 (Asia/Ho_Chi_Minh)</td></tr>
+        <tr><td class="mute">Nguồn đồng bộ</td><td><span class="tag ${tm.synced ? 'g' : 'a'}">${esc(tm.source || 'Tự động')}</span></td></tr>
       </table></div>
-      <p class="hint" style="margin:0 0 12px">Hệ thống luôn ép múi giờ GMT+7 và tự động cập nhật thời gian qua sóng trạm 4G (NITZ — không cần data), cổng nhà mạng, Internet hoặc VPN.</p>
+      <p class="hint" style="margin:0 0 12px">Tự động cập nhật giờ GMT+7 từ sóng trạm 4G (NITZ — không cần data), cổng nhà mạng, Internet hoặc VPN.</p>
       <div class="row">
         <button class="btn n" onclick="go('time_sync',{})">Tự lấy giờ (4G / Mạng)</button>
         <button class="btn g n" onclick="go('time_sync',{ts:Math.floor(Date.now()/1000)})">Lấy theo thiết bị này</button>
@@ -256,22 +328,67 @@ function vLanSys() {
 
     <div class="card">
       <h2>Đổi mật khẩu quản trị</h2>
-      <p class="hint" style="margin:0 0 10px">Tài khoản đang dùng: <b class="mono">${esc(S.user || 'admin')}</b>${S.is_default_pw ? ' (mặc định: admin)' : ''}</p>
+      <p class="hint" style="margin:0 0 10px">Tài khoản đang dùng: <b class="mono">${esc(S.user || 'admin')}</b>${S.is_default_pw ? ' (mật khẩu mặc định: admin)' : ''}</p>
       <div class="f"><label>Mật khẩu hiện tại</label><input id="pw_old" type="password" placeholder="Mặc định: admin"></div>
       <div class="f"><label>Mật khẩu mới (≥ 4 ký tự)</label><input id="pw_new" type="password" placeholder="Nhập mật khẩu mới"></div>
       <button class="btn" onclick="go('password',{old:val('pw_old'),new:val('pw_new')})">Cập nhật mật khẩu</button>
     </div>
+  </div>
+  <div class="card">
+    <h2>Điều khiển thiết bị</h2>
+    <div class="row">
+      <button class="btn g n" onclick="go('restart_vpn',{})">Khởi động lại VPN</button>
+      <button class="btn g n" onclick="go('restart_net',{},{ask:'Khởi động lại mạng?'})">Khởi động lại mạng</button>
+      <button class="btn a n" onclick="go('reboot',{},{ask:'Khởi động lại bộ định tuyến?'})">Khởi động lại Router</button>
+      <button class="btn b n" onclick="openGuideModal()">Xem lại Hướng dẫn nhanh</button>
+    </div>
+  </div>`;
+}
+
+// ---- Thông tin nhà phát triển & Donate ----
+function vAbout() {
+  return `
+  <div class="dev-hero">
+    <div>
+      <h2>KHANH 4G Router OS v${esc(S.ver || '13.0.0')}</h2>
+      <p>Hệ điều hành bộ định tuyến siêu nhẹ chuyên dụng cho Card 4G / USB 4G &amp; VPN chống rò rỉ.</p>
+    </div>
+    <span class="hbadge">Phiên bản Lite</span>
+  </div>
+
+  <div class="grid g2">
+    <div class="card">
+      <h2><span class="ch-ic">${ico('info', 18)} Thông tin nhà phát triển</span></h2>
+      <div class="tbl" style="margin-bottom:14px"><table>
+        <tr><td class="mute">Nhà phát triển</td><td><b>Văn Khánh</b></td></tr>
+        <tr><td class="mute">Facebook</td><td><a href="https://www.facebook.com/vankhanhdigital/" target="_blank">facebook.com/vankhanhdigital</a></td></tr>
+        <tr><td class="mute">Zalo / Điện thoại</td><td class="mono"><b>0325456250</b> <button class="btn s g n" style="margin-left:6px" onclick="copyText('0325456250','SĐT / Zalo')">Sao chép</button></td></tr>
+      </table></div>
+      <div class="row">
+        <a class="btn n" href="https://www.facebook.com/vankhanhdigital/" target="_blank">Mở Facebook</a>
+        <a class="btn b n" href="https://zalo.me/0325456250" target="_blank">Nhắn Zalo 0325456250</a>
+      </div>
+    </div>
 
     <div class="card">
-      <h2>Điều khiển thiết bị</h2>
-      <p class="hint" style="margin:0 0 12px">Phiên bản <b>KHANH OS v${esc(S.ver || '12.0.0')}</b> — phiên bản siêu nhẹ chỉ gồm 4G, VPN, Wi-Fi và LAN.</p>
-      <div class="row">
-        <button class="btn g n" onclick="go('restart_vpn',{})">Khởi động lại VPN</button>
-        <button class="btn g n" onclick="go('restart_net',{},{ask:'Khởi động lại mạng?'})">Khởi động lại mạng</button>
-        <button class="btn a n" onclick="go('reboot',{},{ask:'Khởi động lại thiết bị router?'})">Khởi động lại Router</button>
+      <h2>Ủng hộ phát triển (Donate)</h2>
+      <p class="hint" style="margin:0 0 12px">Nếu phần mềm hữu ích, bạn có thể ủng hộ một ly cà phê để tác giả tiếp tục duy trì và tối ưu các bản cập nhật mới.</p>
+      <div class="donate-box">
+        <div class="mute" style="font-size:12.5px;font-weight:600">Ngân hàng Quân đội — MB Bank</div>
+        <div class="donate-stk">0325456250</div>
+        <div style="font-size:13px;margin-bottom:12px">Chủ tài khoản: <b>VĂN KHÁNH</b></div>
+        <button class="btn s n" onclick="copyText('0325456250','STK MB Bank 0325456250')">${ico('copy', 13)} Sao chép số tài khoản</button>
       </div>
-      <div class="sep"></div>
-      <button class="btn g s" onclick="openGuideModal()">Mở lại Hướng dẫn nhanh</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Thông số mặc định của ROM</h2>
+    <div class="onb-grid" style="margin:0">
+      <div class="onb-kv"><small>Địa chỉ quản trị</small><b>http://192.168.5.1</b></div>
+      <div class="onb-kv"><small>Tài khoản mặc định</small><b>admin / admin</b></div>
+      <div class="onb-kv"><small>Wi-Fi mặc định</small><b>KHANH (12345678)</b></div>
+      <div class="onb-kv"><small>Múi giờ hệ thống</small><b>GMT+7 (Tự động)</b></div>
     </div>
   </div>`;
 }

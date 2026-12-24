@@ -2,11 +2,11 @@ import os
 import re
 import threading
 
-VERSION = '12.0.0'
+VERSION = '13.0.0'
 CHANGELOG = (
-    "12.0.0: Phiên bản KHANH OS siêu nhẹ — chỉ giữ lại Card 4G/USB 4G, VPN, Wi-Fi (KHANH), "
-    "LAN (192.168.5.1) và Đầu vào Internet (4G/DHCP/PPPoE); trang chủ sơ đồ kết nối trực quan, "
-    "tài khoản mặc định admin/admin kèm hướng dẫn nhanh lần đầu, ép giờ GMT+7 tự đồng bộ kể cả SIM 4G không có data."
+    "13.0.0: Giao diện KHANH 4G Router phong cách mới trực quan (Sidebar xanh đậm, Banner trạng thái 4G + VPN, "
+    "Thống kê lưu lượng, Thao tác nhanh, Thông tin hệ thống), thêm Link Sub VPN, Chặn DNS Leak & Chống lộ IP gốc toàn hệ thống, "
+    "và trang Thông tin nhà phát triển Văn Khánh."
 )
 
 DEFAULT_USER = 'admin'
@@ -60,13 +60,15 @@ SETTINGS_DEF = {
     "failover": [],
     "dns_mode": "exit",
     "dns_custom": "1.1.1.1",
+    "anti_dns_leak": True,
+    "anti_ip_leak": True,
     "block_domains": [],
     "direct_domains": [],
     "direct_ips": [],
     "direct_ports": "",
     "udp_mode": "direct",
     "mux": False,
-    "webrtc_all": False,
+    "webrtc_all": True,
 }
 
 PRIVATE_NETS = (

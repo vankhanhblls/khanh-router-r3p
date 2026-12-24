@@ -15,9 +15,14 @@ from proxy.smart_egress import EGRESS_STATE, wan_direct_healthy
 
 
 def time_sync_worker():
-    """Luôn ép GMT+7 & tự động lấy giờ qua 4 tầng (Internet / Sóng trạm 4G NITZ 0đ / Cổng nhà mạng / VPN)."""
+    """Luôn ép GMT+7 & tự động lấy giờ qua 4 tầng (Internet / Sóng trạm 4G NITZ 0đ / Cổng nhà mạng / VPN)
+    kèm cập nhật Link Sub VPN tự động (24h) mà không tốn thêm luồng nền."""
+    from core.store import load_proxy_data, save_proxy_data
+    from proxy.parser import merge_sub, parse_sub
+
     enforce_gmt7()
     time.sleep(3)
+    last_sub_chk = 0.0
     while True:
         try:
             enforce_gmt7()
@@ -26,8 +31,26 @@ def time_sync_worker():
             if need:
                 ok, delta, _ = auto_sync_time(force=True)
                 if ok and delta > 30:
-                    # Giờ vừa nhảy chuẩn -> nạp lại VPN TLS/VMess/Reality ngay
                     threading.Thread(target=lambda: apply_all(force=False), daemon=True).start()
+            # Cập nhật Link Sub VPN tự động mỗi 24h (kiểm tra mỗi 1 giờ)
+            if now - last_sub_chk >= 3600:
+                last_sub_chk = now
+                pd = load_proxy_data()
+                changed = False
+                for sub in pd.get('subs', []):
+                    if sub.get('auto') and (int(now) - int(sub.get('last_up', 0)) > 86400):
+                        try:
+                            items, via = parse_sub(sub['url'], with_via=True)
+                            if items:
+                                merge_sub(pd, sub['url'], items)
+                                sub['last_up'] = int(now)
+                                sub['via'] = via
+                                changed = True
+                        except Exception:
+                            pass
+                if changed:
+                    save_proxy_data(pd)
+                    apply_all(force=False)
         except Exception as e:
             log('[TimeWorker]', repr(e))
         time.sleep(25 if not TIME_STATE['synced'] else 300)

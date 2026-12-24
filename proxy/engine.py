@@ -20,6 +20,18 @@ from proxy.firewall import guard_off, guard_on_targeted, sync_extra, sync_iptabl
 from proxy.parser import make_link, merge_sub, parse_bulk, parse_link, parse_sub, tcp_all
 from proxy.xray_mgr import cleanup_unused_proxies, get_last_errors, prepare_proxies
 
+VPN_STATE = {"since": 0.0}
+
+
+def vpn_uptime_sec():
+    from proxy.xray_mgr import any_xray_running
+    if not any_xray_running():
+        VPN_STATE['since'] = 0.0
+        return 0
+    if not VPN_STATE['since']:
+        VPN_STATE['since'] = time.time()
+    return max(0, int(time.time() - VPN_STATE['since']))
+
 
 def used_ids(d):
     s, ids = d['settings'], set()
@@ -94,6 +106,12 @@ def apply_all(force=False, changed_macs=None, changed_ips=None, changed_subnets=
 
             if include_extra:
                 sync_extra()
+
+            if ready_pids:
+                if not VPN_STATE['since']:
+                    VPN_STATE['since'] = time.time()
+            else:
+                VPN_STATE['since'] = 0.0
 
             return {
                 "ready_pids": ready_pids,
@@ -303,11 +321,20 @@ def act_settings(d):
     except Exception:
         hm = 5
     ln = lambda k, rx: [x.strip() for x in str(d.get(k, '')).replace(',', '\n').splitlines() if rx.match(x.strip())][:500]
+    anti_dns = bool(d.get('anti_dns_leak', s.get('anti_dns_leak', True)))
+    anti_ip = bool(d.get('anti_ip_leak', s.get('anti_ip_leak', True)))
+    if anti_dns:
+        dm = 'exit'
+    # VPN toàn hệ thống: xóa mọi quy tắc gán riêng thiết bị để mọi máy đi đồng bộ qua VPN
+    pd['rules'] = {}
     s.update(
         global_on=bool(d.get('global_on')),
         global_proxy=gp,
         dns_mode=dm,
         dns_custom=dc,
+        anti_dns_leak=anti_dns,
+        anti_ip_leak=anti_ip,
+        webrtc_all=bool(d.get('webrtc_all', True)) or anti_ip,
         block_domains=bd[:500],
         health_min=hm,
         direct_domains=ln('direct_domains', DOM_RE),
@@ -320,8 +347,35 @@ def act_settings(d):
     res = apply_all(guard_global=True)
     if gp and gp in res.get('failed_pids', set()):
         detail = get_last_errors().get(gp, '')
-        return bad("Đã lưu nhưng Proxy chính không khởi động được — lưu lượng toàn mạng đang được khóa an toàn để tránh lộ IP gốc" + (f" ({detail})" if detail else ""))
-    return good("Đã lưu & áp dụng định tuyến")
+        return bad("Đã lưu nhưng VPN không khởi động được — kết nối đã được khóa chống lộ IP gốc" + (f" ({detail})" if detail else ""))
+    return good("Đã lưu & áp dụng cấu hình VPN toàn hệ thống")
+
+
+def act_vpn_toggle(d):
+    """Bật / Ngắt nhanh VPN toàn hệ thống từ Trang chủ."""
+    pd = load_proxy_data()
+    s = pd['settings']
+    want_on = bool(d.get('on'))
+    if want_on:
+        pid = str(d.get('proxy_id') or s.get('global_proxy') or '')
+        if not pid or not any(p['id'] == pid for p in pd['proxies']):
+            # Tự chọn máy chủ Live đầu tiên (hoặc máy chủ đầu tiên trong kho)
+            live = [p for p in pd['proxies'] if p.get('status') == 'Live']
+            pick = live[0] if live else (pd['proxies'][0] if pd['proxies'] else None)
+            if not pick:
+                return bad("Chưa có máy chủ VPN nào — hãy vào mục VPN để thêm link hoặc Link Sub")
+            pid = pick['id']
+        s['global_proxy'] = pid
+        s['global_on'] = True
+    else:
+        s['global_on'] = False
+    pd['rules'] = {}
+    save_proxy_data(pd)
+    res = apply_all(guard_global=True)
+    if want_on and s['global_proxy'] in res.get('failed_pids', set()):
+        detail = get_last_errors().get(s['global_proxy'], '')
+        return bad("VPN không khởi động được — đã bật khóa chống lộ IP gốc" + (f" ({detail})" if detail else ""))
+    return good("Đã bật VPN toàn hệ thống" if want_on else "Đã ngắt kết nối VPN")
 
 
 def act_rule(d):
