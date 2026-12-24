@@ -121,9 +121,9 @@ def read_text(path):
 
 
 def apply_tz(tz=''):
-    """Áp múi giờ cho chính process app để lịch chặn, lịch Wi-Fi và thống kê đúng giờ địa phương."""
-    tz = tz or read_text('/etc/TZ') or uci('get', 'system.@system[0].timezone')
-    if tz and TZ_RE.match(tz):
+    """Luôn ép múi giờ GMT+7 (Asia/Ho_Chi_Minh / ICT-7) cho tiến trình & hệ thống."""
+    tz = tz or 'ICT-7'
+    if TZ_RE.match(tz):
         os.environ['TZ'] = tz
         try:
             time.tzset()

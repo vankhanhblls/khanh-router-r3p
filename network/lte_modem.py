@@ -1297,3 +1297,32 @@ def modem_fix_conn_sms(apn='', pdp='ipv4'):
         steps.extend(s_res.get('steps') or [])
 
     return {"ok": True, "port": at_port, "steps": steps}
+
+
+def modem_get_network_time():
+    """Đọc thời gian trực tiếp từ trạm phát sóng 4G qua NITZ (`AT+CTZU=1` + `AT+CCLK?`).
+    Hoạt động KỂ CẢ KHI SIM 4G KHÔNG CÓ DATA / 0 ĐỒNG!
+    Trả về `(utc_epoch, mô_tả)` hoặc `(0, '')`.
+    """
+    import calendar
+    port = find_at_port()
+    if not port:
+        return 0, ''
+    at_send(port, 'AT+CTZU=1', 1.2)
+    raw = at_send(port, 'AT+CCLK?', 1.5)
+    m = re.search(r'\+CCLK:\s*"(\d{2})/(\d{2})/(\d{2}),(\d{2}):(\d{2}):(\d{2})([+-]\d{2})?"', raw)
+    if not m:
+        return 0, ''
+    yy, mo, dd, hh, mi, ss, qz = m.groups()
+    year = 2000 + int(yy)
+    if not (2024 <= year <= 2099):
+        return 0, ''
+    try:
+        local_ep = calendar.timegm((year, int(mo), int(dd), int(hh), int(mi), int(ss), 0, 0, 0))
+        off_sec = int(qz) * 900 if qz else (7 * 3600)
+        utc_ep = local_ep - off_sec
+        if 1700000000 <= utc_ep <= 4102444800:
+            return int(utc_ep), f"NITZ {port}"
+    except Exception:
+        pass
+    return 0, ''

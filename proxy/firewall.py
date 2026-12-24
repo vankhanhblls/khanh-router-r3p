@@ -13,7 +13,6 @@ from core.config import (
     CIDR_RE,
     FAKE_NET,
     IP_RE,
-    ISO_NETS,
     MAC_RE,
     PRIVATE_NETS,
     STUN_PORTS,
@@ -805,78 +804,17 @@ def iso_targets(d):
 
 
 def sync_extra():
-    global SCHED_ACTIVE, ISO_SIG, QUOTA_ACTIVE
-    from network.system_info import bridge_macs, has_bridge_iso, wan_devs
-    from network.tailscale import dropbear_ports, ssh_block_wanted
-    from network.usage import quota_compute
-
-    d, wds = load_proxy_data(), wan_devs()
-    SCHED_ACTIVE = sched_compute(d)
-    QUOTA_ACTIVE = quota_compute(d)
-    blk = [m for m in sorted(set(d['blocked']) | SCHED_ACTIVE | QUOTA_ACTIVE) if MAC_RE.match(m)]
-    iso_macs, iso_ips = iso_targets(d)
-    ISO_SIG = json.dumps([sorted(iso_macs), sorted(iso_ips)])
-
-    C = []
-    pf_fwd, pf_dnat = [], []
-    for f in d['forwards']:
-        if not (
-            IP_RE.match(str(f.get('ip', '')))
-            and str(f.get('ext', '')).isdigit()
-            and str(f.get('port', '')).isdigit()
-            and f.get('proto') in ('tcp', 'udp', 'both')
-        ):
-            continue
-        for pr in (('tcp', 'udp') if f['proto'] == 'both' else (f['proto'],)):
-            for wd in (wds or ['']):
-                iface = f"-i {shlex.quote(wd)} " if wd else ""
-                pf_dnat.append(f"{iface}-p {pr} --dport {f['ext']} -j DNAT --to-destination {f['ip']}:{f['port']}")
-            pf_fwd.append(f"-p {pr} -d {f['ip']} --dport {f['port']} -j ACCEPT")
-
+    """Đồng bộ danh sách chặn thiết bị theo MAC (gọn nhẹ, không chạy Tailscale/Quota/Port-Forward)."""
+    d = load_proxy_data()
+    blk = [m for m in sorted(set(d.get('blocked', []))) if MAC_RE.match(m)]
     dev_blk, dev_blk_in = [], []
     for m in blk:
         dev_blk.append(f"-m mac --mac-source {m} -j DROP")
         dev_blk_in.append(f"-m mac --mac-source {m} -p tcp --dport 10000:19999 -j DROP")
         dev_blk_in.append(f"-m mac --mac-source {m} -p udp --dport 20000:29999 -j DROP")
-
-    dev_iso = []
-    for wd in wds:
-        q = shlex.quote(wd)
-        dev_iso += [f"-i {q} -j RETURN", f"-o {q} -j RETURN"]
-    for ip in iso_ips:
-        for n in ISO_NETS:
-            dev_iso += [f"-s {ip} -d {n} -j DROP", f"-d {ip} -s {n} -j DROP"]
-
-    ssh_rules = []
-    if ssh_block_wanted():
-        sports = dropbear_ports()
-        ssh_rules += ["-i lo -j RETURN", "-i tailscale+ -j RETURN"]
-        for sp in sports:
-            ssh_rules.append(f"-p tcp --dport {sp} -j DROP")
-
-    C += atomic_chain_cmds('filter', 'PF_FWD', 'FORWARD', pf_fwd)
-    C += atomic_chain_cmds('nat', 'PF_DNAT', 'PREROUTING', pf_dnat)
+    C = []
     C += atomic_chain_cmds('filter', 'DEV_BLOCK', 'FORWARD', dev_blk)
     C += atomic_chain_cmds('filter', 'DEV_BLOCK_IN', 'INPUT', dev_blk_in)
-    C += atomic_chain_cmds('filter', 'DEV_ISOLATE', 'FORWARD', dev_iso)
-    C += atomic_chain_cmds('filter', 'BLOCK_SSH', 'INPUT', ssh_rules)
-    C += atomic_chain_cmds('filter', 'BLOCK_SSH6', 'INPUT', ssh_rules, v6=True)
-    C += atomic_chain_cmds('filter', 'KH_TS', 'INPUT', ["-i tailscale0 -j ACCEPT"])
-    C += atomic_chain_cmds('filter', 'KH_TS6', 'INPUT', ["-i tailscale0 -j ACCEPT"], v6=True)
-
-    if iso_macs and has_bridge_iso():
-        gws, ms = ', '.join(bridge_macs()), ', '.join(iso_macs)
-        C.append("nft delete table bridge khanh_iso 2>/dev/null || true")
-        if gws:
-            C += [
-                "nft add table bridge khanh_iso",
-                "nft 'add chain bridge khanh_iso forward { type filter hook forward priority -200; policy accept; }'",
-                f"nft 'add rule bridge khanh_iso forward ether saddr {{ {ms} }} ether daddr != {{ {gws} }} meta pkttype unicast drop'",
-                f"nft 'add rule bridge khanh_iso forward ether daddr {{ {ms} }} ether saddr != {{ {gws} }} meta pkttype unicast drop'",
-            ]
-    elif shutil.which('nft'):
-        C.append("nft delete table bridge khanh_iso 2>/dev/null || true")
-
     run_batch(C)
 
 

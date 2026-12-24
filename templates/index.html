@@ -3,128 +3,81 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0c0f13">
-<title>KHANH ROUTER OS</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310b981'/%3E%3Ctext x='16' y='22' font-family='ui-monospace,monospace' font-size='18' font-weight='800' text-anchor='middle' fill='%23052016'%3EK%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/css/main.css?v=11.0.0">
+<meta name="theme-color" content="#0d1117">
+<title>KHANH OS</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314b8a6'/%3E%3Ctext x='16' y='22' font-family='ui-monospace,monospace' font-size='18' font-weight='800' text-anchor='middle' fill='%23042320'%3EK%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/css/main.css?v=12.0.0">
 </head>
 <body>
 <div id="login">
-  <form onsubmit="return login(event)">
+  <form onsubmit="return doLogin(event)">
     <div class="login-hd">
       <div class="logo">K</div>
       <div>
-        <h1 id="lh1">KHANH ROUTER</h1>
-        <p class="mute" id="lhint">Đăng nhập để quản trị router</p>
+        <h1>KHANH OS</h1>
+        <p class="mute" id="lsub">Đăng nhập quản trị bộ định tuyến</p>
       </div>
     </div>
-
-    <div class="f"><label for="luser">Tên đăng nhập</label><input type="text" id="luser" autocomplete="username"></div>
-    <div class="f" id="f-phone" style="display:none"><label for="lphone">Số điện thoại / Zalo</label><input type="tel" id="lphone" autocomplete="tel" inputmode="numeric" maxlength="10" placeholder="0xxxxxxxxx" oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)"></div>
+    <div id="ldef-hint" class="note info" style="display:none">
+      Tài khoản mặc định: <b class="mono">admin</b> / <b class="mono">admin</b> · Wi-Fi: <b class="mono">KHANH</b> · IP: <b class="mono">192.168.5.1</b>
+    </div>
+    <div class="f"><label for="luser">Tên đăng nhập</label><input id="luser" type="text" value="admin" autocomplete="username"></div>
     <div class="f"><label for="lpw">Mật khẩu</label>
       <div class="pw-wrap">
-        <input type="password" id="lpw" autocomplete="current-password">
+        <input id="lpw" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu">
         <button type="button" class="pw-btn" onclick="togglePw('lpw',this)">Hiện</button>
       </div>
     </div>
-    <div id="lblock" class="login-block" style="display:none">
-      <div class="lock-ic" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      </div>
-      <p id="lblock-msg" class="block-msg"></p>
-      <p class="mute block-sub" id="lblock-sub">Đang tự động kiểm tra bản quyền…</p>
-      <button type="button" class="btn b" style="width:100%" onclick="loginScreen(true)">Kiểm tra lại ngay</button>
-    </div>
     <p id="lerr" class="login-err" style="display:none"></p>
-
     <button class="btn" id="lbtn" style="width:100%">Đăng nhập</button>
-    <div id="lic-box"></div>
-
-    <div id="setup-wifi" class="login-sep" style="display:none">
-      <p class="mute" style="margin:0 0 10px;font-size:13px">Router chưa có Internet? Kết nối tạm vào một mạng Wi-Fi có sẵn để kích hoạt.</p>
-      <div id="sw-st" style="margin-bottom:8px"></div>
-      <button type="button" class="btn g" style="width:100%" onclick="swToggle()">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-        Kết nối Wi-Fi để có mạng
-      </button>
-      <div id="sw-box" style="display:none;margin-top:12px">
-        <div class="row"><select id="sw-band"><option value="2g">2.4 GHz</option><option value="5g">5 GHz</option></select><button type="button" class="btn n" id="sw-scanbtn" onclick="swScan()">Quét Wi-Fi</button></div>
-        <div id="sw-cur" style="margin-top:10px"></div>
-        <div id="sw-list" style="margin-top:10px"></div>
-        <div id="sw-pick" style="display:none;margin-top:10px">
-          <label id="sw-pick-n">Wi-Fi</label>
-          <div class="pw-wrap"><input type="password" id="sw-pwd" autocomplete="off" placeholder="Mật khẩu Wi-Fi" onkeydown="if(event.key==='Enter'){event.preventDefault();swConnect()}">
-            <button type="button" class="pw-btn" onclick="togglePw('sw-pwd',this)">Hiện</button></div>
-          <button type="button" class="btn" id="sw-conbtn" style="width:100%;margin-top:10px" onclick="swConnect()">Kết nối</button>
-        </div>
-        <p class="hint">Sau khi bấm Kết nối, mạng sẽ khởi động lại khoảng 10–40 giây. Sau khi đăng nhập, bạn có thể quản lý kết nối này tại mục Wi-Fi → Thu sóng Wi-Fi làm WAN ảo.</p>
-      </div>
-    </div>
-
-    <p id="lforgot-link" style="text-align:center;margin:14px 0 0"><a href="#" onclick="forgotToggle(true);return false">Quên mật khẩu?</a></p>
-    <div id="forgot" class="login-sep" style="display:none">
-      <p class="mute" style="margin:0 0 10px;font-size:13px">Bước 1: nhập số điện thoại đã đăng ký và bấm Gửi yêu cầu. Bước 2: nhập mã xác nhận do Admin cấp và mật khẩu mới.</p>
-      <div class="f"><label for="fphone">Số điện thoại đã đăng ký</label><input type="tel" id="fphone" autocomplete="tel"></div>
-      <button type="button" class="btn b" style="width:100%;margin-bottom:12px" onclick="forgotReq()">Gửi yêu cầu</button>
-      <div class="f"><label for="fcode">Mã đặt lại</label><input type="text" id="fcode" autocomplete="off"></div>
-      <div class="f"><label for="fpw">Mật khẩu mới</label><div class="pw-wrap"><input type="password" id="fpw" autocomplete="new-password"><button type="button" class="pw-btn" onclick="togglePw('fpw',this)">Hiện</button></div></div>
-      <button type="button" class="btn" style="width:100%" onclick="forgotVerify()">Đổi mật khẩu</button>
-      <p style="text-align:center;margin:12px 0 0"><a href="#" onclick="forgotToggle(false);return false">← Quay lại đăng nhập</a></p>
-    </div>
-
     <div class="login-foot">
-      <p class="mute">Phát triển bởi <b>Văn Khánh</b></p>
-      <div class="row" style="justify-content:center;gap:8px">
-        <a href="https://facebook.com/vankhanhdigital" target="_blank" class="btn g s n">Facebook</a>
-        <a href="https://zalo.me/0325456250" target="_blank" class="btn g s n">Zalo</a>
-      </div>
+      <span class="mute mono" id="lclock">GMT+7</span>
     </div>
   </form>
 </div>
 
-<div id="setup"><div class="box" id="setup-box"></div></div>
 <div id="modal" onclick="if(event.target===this)closeModal()"><div class="mbox" id="mbody"></div></div>
-<div id="sheet" onclick="if(event.target===this)closeSheet()"><div class="sb"><div class="grip"></div><div class="sg" id="sheet-grid"></div>
-  <div class="row" style="margin-top:12px"><button class="btn g" onclick="toggleTheme()">Đổi giao diện sáng / tối</button><button class="btn g" onclick="logout()">Đăng xuất</button></div></div></div>
 
 <div class="shell">
   <aside class="side">
-    <div class="brand"><div class="logo">K</div><div><b>KHANH ROUTER</b><small id="brand-ver">Khanh Router OS</small></div></div>
+    <div class="brand">
+      <div class="logo">K</div>
+      <div><b>KHANH OS</b><small id="brand-ver">Lite 4G &amp; VPN</small></div>
+    </div>
     <nav id="nav" aria-label="Điều hướng chính"></nav>
     <div class="foot">
-      <small id="menu-clock"></small>
-      <button class="btn g s" onclick="toggleTheme()">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-        Sáng / Tối
-      </button>
-      <button class="btn g s" onclick="logout()">Đăng xuất</button>
+      <div class="clock-box">
+        <small class="mute">Giờ hệ thống</small>
+        <div id="side-clock" class="mono">—</div>
+      </div>
+      <div class="row" style="gap:6px">
+        <button class="btn g s" onclick="openGuideModal()">Hướng dẫn</button>
+        <button class="btn g s" onclick="toggleTheme()">Sáng / Tối</button>
+      </div>
+      <button class="btn g s" style="width:100%" onclick="doLogout()">Đăng xuất</button>
     </div>
   </aside>
+
   <div class="content">
     <header class="topbar">
-      <h1 id="title"></h1>
+      <h1 id="title">Sơ đồ kết nối</h1>
       <div class="rt">
-        <a class="pill up" id="updpill" style="display:none;cursor:pointer;text-decoration:none" onclick="setPage('sys')">Có bản mới</a>
-        <a class="pill" id="ltepill" style="display:none;cursor:pointer;text-decoration:none" onclick="setPage('lte')">4G</a>
-        <a class="pill" id="smspill" style="display:none;cursor:pointer;text-decoration:none" onclick="openLteSms()">SMS</a>
-        <span class="pill xr" id="xrpill">Proxy</span>
-        <span class="pill" id="wanpill">WAN</span>
+        <a class="pill" id="ltepill" style="display:none;cursor:pointer" onclick="setPage('wan')">4G</a>
+        <a class="pill" id="smspill" style="display:none;cursor:pointer" onclick="openSmsTab()">SMS</a>
+        <span class="pill" id="vpnpill" style="cursor:pointer" onclick="setPage('vpn')">VPN</span>
+        <span class="pill" id="wanpill" style="cursor:pointer" onclick="setPage('wan')">WAN</span>
+        <button class="btn g s n mob-guide" onclick="openGuideModal()" title="Hướng dẫn nhanh">?</button>
       </div>
     </header>
     <main class="page" id="view"></main>
   </div>
 </div>
-<nav class="tabbar" id="tabs" aria-label="Thanh điều hướng nhanh"></nav>
+
+<nav class="tabbar" id="tabs" aria-label="Điều hướng nhanh"></nav>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="/static/js/core.js?v=11.0.0"></script>
-<script src="/static/js/auth.js?v=11.0.0"></script>
-<script src="/static/js/views_proxy.js?v=11.0.0"></script>
-<script src="/static/js/views_server.js?v=11.0.0"></script>
-<script src="/static/js/views_clients.js?v=11.0.0"></script>
-<script src="/static/js/views_wifi.js?v=11.0.0"></script>
-<script src="/static/js/views_net.js?v=11.0.0"></script>
-<script src="/static/js/views_lte.js?v=11.0.0"></script>
-<script src="/static/js/views_sys.js?v=11.0.0"></script>
+<script src="/static/js/app.js?v=12.0.0"></script>
+<script src="/static/js/views_wan_lte.js?v=12.0.0"></script>
+<script src="/static/js/views_vpn_net.js?v=12.0.0"></script>
 </body>
 </html>

@@ -119,22 +119,8 @@ def _ordered_all_proxies(prefer=''):
     pm = {x['id']: x for x in pd['proxies']}
     s = pd['settings']
 
-    ts_pid = ''
-    try:
-        from network.tailscale import TS_STATE
-        ts_pid = TS_STATE.get('pid', '')
-    except Exception:
-        pass
-
-    lic_pid = ''
-    try:
-        from core.license import LIC_ROUTE
-        lic_pid = LIC_ROUTE.get('id', '')
-    except Exception:
-        pass
-
     priority = (
-        [prefer, EGRESS_STATE.get('proxy_id'), ts_pid, lic_pid, s.get('global_proxy')]
+        [prefer, EGRESS_STATE.get('proxy_id'), s.get('global_proxy')]
         + sorted(get_running_proxy_ids())
         + sorted(used_ids(pd))
         + list(s.get('failover', []))

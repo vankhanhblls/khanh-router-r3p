@@ -11,7 +11,6 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from core.config import HOST_RE, PTYPES
-from core.license import LIC_ROUTE
 from core.shell import pick_free_port
 from core.store import load_proxy_data, save_proxy_data, valid_proxy
 
