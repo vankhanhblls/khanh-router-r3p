@@ -279,6 +279,10 @@ pre{background:#f4f7fc;border:1px solid var(--line);border-radius:9px;padding:10
 .dev-hero p{margin:0;color:rgba(232,243,255,.88);font-size:13.5px}
 .donate-box{background:#f2f8ff;border:1.5px solid #bfd9ff;border-radius:12px;padding:16px}
 .donate-stk{font:800 22px var(--mono);color:var(--navy);letter-spacing:.04em;margin:6px 0}
+.dev-splash-bar{height:4px;border-radius:99px;background:var(--line);overflow:hidden;margin:14px 0 8px}
+.dev-splash-fill{height:100%;width:100%;background:var(--blue);transform-origin:left center;animation:devSplashBar 3s linear forwards}
+@keyframes devSplashBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){.dev-splash-fill{animation:none}}
 
 /* Anti-leak shield tiles */
 .shield-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}

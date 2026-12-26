@@ -17,6 +17,7 @@ from network.system_info import (
     PING,
     active_wan,
     all_seen_devices,
+    detect_actual_wan_source,
     get_board_model,
     get_conns,
     get_cpu_data,
@@ -176,6 +177,7 @@ def register_routes(app):
         wan_proto = uci('get', 'network.wan.proto') or 'dhcp'
         wan_user = uci('get', 'network.wan.username') or ''
         w_ip = (w.get('ipv4-address') or [{}])[0].get('address', '')
+        actual = detect_actual_wan_source(aw, wan_proto=wan_proto)
         rx_tot, tx_tot = read_netdev(aw['dev'] or 'eth0')
         ram_p, ram_t = get_mem()
         return jsonify(
@@ -196,7 +198,9 @@ def register_routes(app):
             rom_security=get_security_status(),
             wan={
                 "active_name": aw['name'],
-                "mode": pd.get('settings', {}).get('internet_mode', 'card4g'),
+                "mode": pd.get('settings', {}).get('internet_mode', 'auto'),
+                "actual_kind": actual['kind'],
+                "actual_label": actual['label'],
                 "up": aw['up'],
                 "ip": aw['ip'],
                 "gw": aw['gw'],
@@ -244,6 +248,7 @@ def register_routes(app):
         tx_s = max(0, (tx_tot - _prev_net['tx']) / dt) if dt else 0
         _prev_net.update(t=now, rx=rx_tot, tx=tx_tot)
         pd = load_proxy_data()
+        actual = detect_actual_wan_source(aw)
         return jsonify(
             cpu=round(cpu, 1),
             ram=ram_p,
@@ -260,7 +265,9 @@ def register_routes(app):
             wan_up=aw['up'],
             wan_name=aw['name'],
             wan_dev=aw['dev'],
-            wan_mode=pd.get('settings', {}).get('internet_mode', 'card4g'),
+            wan_mode=pd.get('settings', {}).get('internet_mode', 'auto'),
+            wan_actual_kind=actual['kind'],
+            wan_actual_label=actual['label'],
             wan_ip=aw['ip'],
             vpn_running=any_xray_running(),
             vpn_uptime=vpn_uptime_sec(),

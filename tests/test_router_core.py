@@ -542,6 +542,84 @@ class TestKhanhOsLite(unittest.TestCase):
         self.assertIn('root/router_ui/rom.sig', wf)
         self.assertIn('--sign-bin', wf)
 
+    def test_11_strict_wan_lock_dev_splash_and_hidden_wifi_boost(self):
+        """Kiểm tra v15.1.0: Khóa chặt chế độ kết nối (Card 4G tắt hẳn dây WAN), Splash nhà phát triển 3s sau login & Boost sóng Wi-Fi ẩn."""
+        import network.system_info as si
+        import network.wifi as wf
+
+        # 1. Chọn Card 4G -> BẮT BUỘC đặt network.wan.disabled=1 & auto=0 để cắm dây không tự chạy!
+        uci_log = []
+        later_log = []
+
+        def fake_uci(*a):
+            uci_log.append(a)
+            if a == ('get', 'network.wan') or a == ('get', 'network.wwan'):
+                return 'interface'
+            if a == ('get', 'network.wan.proto'):
+                return 'dhcp'
+            return ''
+
+        with patch.object(si, 'uci', side_effect=fake_uci), \
+             patch.object(si, 'later', side_effect=lambda c, d=2: later_log.append(c)), \
+             patch('proxy.engine.reapply_later'):
+            r4g = si.act_wan_mode({'mode': 'card4g'})
+            self.assertTrue(r4g['ok'])
+            self.assertIn(('set', 'network.wan.disabled=1'), uci_log)
+            self.assertIn(('set', 'network.wan.auto=0'), uci_log)
+            self.assertIn(('delete', 'network.wwan.disabled'), uci_log)
+            self.assertTrue(any('ifdown wan' in c for c in later_log))
+
+            # Chọn WAN DHCP -> BẮT BUỘC đặt network.wwan.disabled=1 & auto=0 và mở lại network.wan!
+            uci_log.clear()
+            later_log.clear()
+            rdhcp = si.act_wan_mode({'mode': 'dhcp'})
+            self.assertTrue(rdhcp['ok'])
+            self.assertIn(('delete', 'network.wan.disabled'), uci_log)
+            self.assertIn(('set', 'network.wan.auto=1'), uci_log)
+            self.assertIn(('set', 'network.wwan.disabled=1'), uci_log)
+            self.assertIn(('set', 'network.wwan.auto=0'), uci_log)
+
+            # Chọn Tự động (auto) -> mở cả wan và wwan
+            uci_log.clear()
+            rauto = si.act_wan_mode({'mode': 'auto'})
+            self.assertTrue(rauto['ok'])
+            self.assertIn(('delete', 'network.wan.disabled'), uci_log)
+            self.assertIn(('delete', 'network.wwan.disabled'), uci_log)
+
+        # Kiểm tra nhận diện đúng loại kết nối thực tế (tránh báo nhầm Card 4G khi đang chạy dây WAN)
+        act_wire = si.detect_actual_wan_source({'up': True, 'name': 'wan', 'dev': 'eth0.2'}, wan_proto='dhcp')
+        self.assertEqual(act_wire['kind'], 'dhcp')
+        self.assertIn('WAN', act_wire['label'])
+        with patch.object(si, 'uci', return_value='mbim'):
+            act_4g = si.detect_actual_wan_source({'up': True, 'name': 'wwan', 'dev': 'wwan0'})
+            self.assertEqual(act_4g['kind'], 'card4g')
+
+        # 2. Kiểm tra Splash thông tin nhà phát triển 3 giây sau login trong app.js
+        app_js = pathlib.Path(ROOT, 'static', 'js', 'app.js').read_text(encoding='utf-8')
+        for tok in ('PENDING_DEV_SPLASH = true', 'openDevSplash3s', '3000', 'Văn Khánh', '0325456250', 'MB Bank'):
+            self.assertIn(tok, app_js)
+
+        # 3. Kiểm tra nâng cấp ẩn phát sóng Wi-Fi công suất cao (country=BO, txpower=28, Beamforming, LDPC, STBC)
+        wf_uci = []
+        wf_later = []
+        with patch.object(wf, 'uci_dump', return_value={
+                 'radio0': {'.type': 'wifi-device', 'band': '2g'},
+                 'radio1': {'.type': 'wifi-device', 'band': '5g'},
+             }), \
+             patch.object(wf, 'uci', side_effect=lambda *a: wf_uci.append(a) or ''), \
+             patch.object(wf, 'later', side_effect=lambda c, d=2: wf_later.append(c)):
+            r5 = wf.act_wifi_save({'radio': 'radio1', 'ssid': 'KHANH_5G', 'enc': 'psk2', 'key': '12345678', 'channel': '149', 'txpower': 'max'})
+            self.assertTrue(r5['ok'])
+        self.assertIn(('set', 'wireless.radio1.country=BO'), wf_uci)
+        self.assertIn(('set', 'wireless.radio1.txpower=28'), wf_uci)
+        self.assertIn(('set', 'wireless.radio1.mu_beamformer=1'), wf_uci)
+        self.assertIn(('set', 'wireless.radio1.ldpc=1'), wf_uci)
+        self.assertTrue(any('iw reg set BO' in c for c in wf_later))
+
+        prep = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
+        for tok in ("country='BO'", "txpower='28'", "channel='149'", "mu_beamformer='1'", 'iw reg set BO'):
+            self.assertIn(tok, prep)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

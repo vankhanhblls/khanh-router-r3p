@@ -62,11 +62,12 @@ net.netfilter.nf_conntrack_max = 32768
 net.netfilter.nf_conntrack_tcp_timeout_established = 1800
 EOF
 
-# Phân bổ ngắt mạng RPS đều sang cả 4 luồng CPU MT7621 khi khởi động (giảm giật ping trên 4G/VPN)
+# Phân bổ ngắt mạng RPS đều sang cả 4 luồng CPU MT7621 & mở vùng phát Wi-Fi công suất cao khi khởi động
 cat << 'EOF' > "$OUT_DIR/etc/rc.local"
 for q in /sys/class/net/*/queues/rx-0/rps_cpus; do
     [ -w "$q" ] && echo f > "$q" 2>/dev/null
 done
+iw reg set BO >/dev/null 2>&1 || true
 sysctl -p /etc/sysctl.d/99-khanh-lowlatency.conf >/dev/null 2>&1 || true
 exit 0
 EOF
@@ -132,13 +133,20 @@ uci set network.lan.ipaddr='192.168.5.1'
 uci set network.lan.netmask='255.255.255.0'
 uci commit network
 
-# Bật Wi-Fi mặc định: 2.4G = KHANH, 5G = KHANH_5G (mật khẩu 12345678)
+# Bật Wi-Fi mặc định công suất cao (ẩn tối ưu phát sóng mạnh như Padavan):
+# - Vùng BO mở ngưỡng 30 dBm (driver mt76 ghim tối đa PA EEPROM phần cứng R3P/R3G, không bị bóp 20 dBm)
+# - Bật LDPC, STBC, Short-GI, noscan, SU/MU Beamforming & kênh 5G 149 (UNII-3 công suất đỉnh, 0s DFS)
 RADIO_2G='radio0'
 RADIO_5G='radio1'
 for r in radio0 radio1; do
     if [ "$(uci -q get wireless.$r)" = "wifi-device" ]; then
         uci set wireless.$r.disabled='0'
-        uci set wireless.$r.country='VN'
+        uci set wireless.$r.country='BO'
+        uci set wireless.$r.txpower='28'
+        uci set wireless.$r.noscan='1'
+        uci set wireless.$r.ldpc='1'
+        uci set wireless.$r.tx_stbc='1'
+        uci set wireless.$r.rx_stbc='1'
         B=$(uci -q get wireless.$r.band)
         H=$(uci -q get wireless.$r.hwmode)
         [ "$B" = "2g" ] || [ "$H" = "11g" ] && RADIO_2G="$r"
@@ -147,6 +155,8 @@ for r in radio0 radio1; do
 done
 
 if [ "$(uci -q get wireless.$RADIO_2G)" = "wifi-device" ]; then
+    uci set wireless.$RADIO_2G.htmode='HT40'
+    uci set wireless.$RADIO_2G.short_gi_40='1'
     uci set wireless.default_${RADIO_2G}=wifi-iface
     uci set wireless.default_${RADIO_2G}.device="$RADIO_2G"
     uci set wireless.default_${RADIO_2G}.mode='ap'
@@ -154,9 +164,17 @@ if [ "$(uci -q get wireless.$RADIO_2G)" = "wifi-device" ]; then
     uci set wireless.default_${RADIO_2G}.ssid='KHANH'
     uci set wireless.default_${RADIO_2G}.encryption='psk2'
     uci set wireless.default_${RADIO_2G}.key='12345678'
+    uci set wireless.default_${RADIO_2G}.wmm='1'
     uci -q delete wireless.default_${RADIO_2G}.disabled
 fi
 if [ "$(uci -q get wireless.$RADIO_5G)" = "wifi-device" ] && [ "$RADIO_5G" != "$RADIO_2G" ]; then
+    uci set wireless.$RADIO_5G.channel='149'
+    uci set wireless.$RADIO_5G.htmode='VHT80'
+    uci set wireless.$RADIO_5G.short_gi_80='1'
+    uci set wireless.$RADIO_5G.su_beamformer='1'
+    uci set wireless.$RADIO_5G.su_beamformee='1'
+    uci set wireless.$RADIO_5G.mu_beamformer='1'
+    uci set wireless.$RADIO_5G.vht_max_a_mpdu_len_exp='7'
     uci set wireless.default_${RADIO_5G}=wifi-iface
     uci set wireless.default_${RADIO_5G}.device="$RADIO_5G"
     uci set wireless.default_${RADIO_5G}.mode='ap'
@@ -164,9 +182,11 @@ if [ "$(uci -q get wireless.$RADIO_5G)" = "wifi-device" ] && [ "$RADIO_5G" != "$
     uci set wireless.default_${RADIO_5G}.ssid='KHANH_5G'
     uci set wireless.default_${RADIO_5G}.encryption='psk2'
     uci set wireless.default_${RADIO_5G}.key='12345678'
+    uci set wireless.default_${RADIO_5G}.wmm='1'
     uci -q delete wireless.default_${RADIO_5G}.disabled
 fi
 uci commit wireless
+iw reg set BO >/dev/null 2>&1 || true
 
 # Đưa giao diện 4G (wwan / wwan_4) vào vùng tường lửa WAN
 WAN_ZONE=$(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -n1)

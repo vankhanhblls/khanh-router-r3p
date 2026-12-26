@@ -3,7 +3,15 @@
 import json
 import re
 
-from core.config import DEFAULT_WIFI_PASS, DEFAULT_WIFI_SSID, HT_RE, RADIOS, TXP_PRESETS
+from core.config import (
+    DEFAULT_WIFI_PASS,
+    DEFAULT_WIFI_SSID,
+    HT_RE,
+    RADIOS,
+    TXP_PRESETS,
+    WIFI_BOOST_COUNTRY,
+    WIFI_BOOST_TXPOWER,
+)
 from core.shell import bad, good, later, run_cmd, uci, uci_dump
 
 
@@ -137,13 +145,34 @@ def act_wifi_save(d):
 
     wl = uci_dump('wireless')
     sec, _ = _iface_sec_for_radio(wl, radio)
+    r2g = _radio_for_band('2g')
+    is_5g = (radio != r2g)
     disabled = bool(d.get('disabled'))
+
+    # Nâng cấp ẩn phát sóng mạnh (tương đương Padavan):
+    # - Mở giới hạn vùng phát công suất cao (country=BO -> 30 dBm trên mọi kênh 2.4G 1-13 & 5G 36-165, không chờ DFS)
+    # - Công suất mặc định 28 dBm (driver mt76 tự ghim ở mức tối đa PA EEPROM phần cứng R3P/R3G)
+    # - Bật LDPC, STBC, Short-GI, noscan, Beamforming (SU/MU) & WMM
+    eff_tp = tp or str(WIFI_BOOST_TXPOWER)
+    eff_ht = ht or ('VHT80' if is_5g else 'HT40')
 
     uci('set', f'wireless.{radio}.disabled={"1" if disabled else "0"}')
     uci('set', f'wireless.{radio}.channel={ch}')
-    uci('set', f'wireless.{radio}.country=VN')
-    uci('set', f'wireless.{radio}.htmode={ht}') if ht else uci('delete', f'wireless.{radio}.htmode')
-    uci('set', f'wireless.{radio}.txpower={tp}') if tp else uci('delete', f'wireless.{radio}.txpower')
+    uci('set', f'wireless.{radio}.country={WIFI_BOOST_COUNTRY}')
+    uci('set', f'wireless.{radio}.htmode={eff_ht}')
+    uci('set', f'wireless.{radio}.txpower={eff_tp}')
+    uci('set', f'wireless.{radio}.noscan=1')
+    uci('set', f'wireless.{radio}.ldpc=1')
+    uci('set', f'wireless.{radio}.tx_stbc=1')
+    uci('set', f'wireless.{radio}.rx_stbc=1')
+    if is_5g:
+        uci('set', f'wireless.{radio}.short_gi_80=1')
+        uci('set', f'wireless.{radio}.su_beamformer=1')
+        uci('set', f'wireless.{radio}.su_beamformee=1')
+        uci('set', f'wireless.{radio}.mu_beamformer=1')
+        uci('set', f'wireless.{radio}.vht_max_a_mpdu_len_exp=7')
+    else:
+        uci('set', f'wireless.{radio}.short_gi_40=1')
 
     uci('set', f'wireless.{sec}=wifi-iface')
     uci('set', f'wireless.{sec}.device={radio}')
@@ -151,6 +180,7 @@ def act_wifi_save(d):
     uci('set', f'wireless.{sec}.network=lan')
     uci('set', f'wireless.{sec}.ssid={ssid}')
     uci('set', f'wireless.{sec}.encryption={enc}')
+    uci('set', f'wireless.{sec}.wmm=1')
     if enc != 'none':
         uci('set', f'wireless.{sec}.key={pw}')
     else:
@@ -159,5 +189,5 @@ def act_wifi_save(d):
     uci('set', f'wireless.{sec}.hidden=1') if d.get('hidden') else uci('delete', f'wireless.{sec}.hidden')
 
     uci('commit', 'wireless')
-    later("wifi reload", 1)
+    later(f"iw reg set {WIFI_BOOST_COUNTRY} 2>/dev/null; wifi reload", 1)
     return good(f"Đã lưu Wi-Fi {ssid} — mạng Wi-Fi sẽ áp dụng sau vài giây")

@@ -36,20 +36,22 @@ async function applyWanMode(m) {
 
 function vWanLte() {
   const w = S.wan || {};
-  const activeMode = w.mode || 'card4g';
+  const activeMode = w.mode || 'auto';
+  const actualLabel = w.actual_label || (w.up ? 'Đã kết nối' : 'Chưa kết nối');
   const m = WAN_UI.mode;
   const MODE_NAMES = {
-    card4g: 'Card 4G / 5G',
-    usb4g: 'USB 4G',
-    usb_tether: 'USB Tethering',
-    dhcp: 'WAN DHCP',
-    pppoe: 'WAN PPPoE'
+    auto: 'Tự động (4G/USB/WAN)',
+    card4g: 'Chỉ dùng Card 4G / 5G',
+    usb4g: 'Chỉ dùng USB 4G',
+    usb_tether: 'Chỉ dùng USB Tethering',
+    dhcp: 'Chỉ dùng WAN DHCP',
+    pppoe: 'Chỉ dùng WAN PPPoE'
   };
   const cardBtn = (id, icon, title, sub) => `
     <button type="button" class="wmode ${m === id ? 'on' : ''}" onclick="pickWanMode('${id}')">
       <span class="wic">${ico(icon, 18)}</span>
       <span style="min-width:0;flex:1">
-        <b>${title} ${activeMode === id ? '<span class="tag g">Đang chọn</span>' : ''}</b>
+        <b>${title} ${activeMode === id ? '<span class="tag g">Đang khóa</span>' : ''}</b>
         <small>${sub}</small>
       </span>
     </button>`;
@@ -62,15 +64,17 @@ function vWanLte() {
       <div style="flex:1;min-width:220px">
         <label for="wan-mode-sel" style="margin-bottom:4px">Chọn loại kết nối đầu vào Internet</label>
         <select id="wan-mode-sel" onchange="applyWanMode(this.value)">
-          <option value="card4g" ${activeMode === 'card4g' ? 'selected' : ''}>Card 4G / 5G (M.2 / Mini PCIe — MBIM / QMI)</option>
-          <option value="usb4g" ${activeMode === 'usb4g' ? 'selected' : ''}>USB 4G (Dongle HiLink / RNDIS / NCM)</option>
-          <option value="usb_tether" ${activeMode === 'usb_tether' ? 'selected' : ''}>USB Tethering (Chia sẻ mạng từ điện thoại USB)</option>
-          <option value="dhcp" ${activeMode === 'dhcp' ? 'selected' : ''}>Cáp mạng WAN (DHCP tự động)</option>
-          <option value="pppoe" ${activeMode === 'pppoe' ? 'selected' : ''}>Cáp quang WAN (Quay số PPPoE)</option>
+          <option value="auto" ${activeMode === 'auto' ? 'selected' : ''}>Tự động (Ưu tiên 4G/USB · dự phòng dây WAN)</option>
+          <option value="card4g" ${activeMode === 'card4g' ? 'selected' : ''}>Chỉ dùng Card 4G / 5G — khóa cổng dây WAN</option>
+          <option value="usb4g" ${activeMode === 'usb4g' ? 'selected' : ''}>Chỉ dùng USB 4G — khóa cổng dây WAN</option>
+          <option value="usb_tether" ${activeMode === 'usb_tether' ? 'selected' : ''}>Chỉ dùng USB Tethering — khóa cổng dây WAN</option>
+          <option value="dhcp" ${activeMode === 'dhcp' ? 'selected' : ''}>Chỉ dùng Cáp WAN DHCP — khóa 4G/USB</option>
+          <option value="pppoe" ${activeMode === 'pppoe' ? 'selected' : ''}>Chỉ dùng Cáp WAN PPPoE — khóa 4G/USB</option>
         </select>
       </div>
-      <div class="n" style="align-self:flex-end">
-        <span class="tag g">Đang dùng: ${esc(MODE_NAMES[activeMode] || activeMode)}</span>
+      <div class="n" style="align-self:flex-end;display:flex;gap:6px;flex-wrap:wrap">
+        <span class="tag b">Chế độ: ${esc(MODE_NAMES[activeMode] || activeMode)}</span>
+        <span class="tag ${w.up ? 'g' : 'a'}">Thực tế: ${esc(actualLabel)}</span>
       </div>
     </div>
   </div>

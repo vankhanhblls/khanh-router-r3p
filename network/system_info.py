@@ -226,12 +226,30 @@ def read_netdev(dev):
 
 # ---- Actions: Đầu vào Internet (DHCP / PPPoE) & LAN ----
 
+def detect_actual_wan_source(aw, wan_proto=''):
+    """Xác định ĐÚNG loại kết nối thực tế đang hoạt động (tránh hiển thị sai Card 4G khi đang chạy dây WAN)."""
+    if not aw or not aw.get('up'):
+        return {"kind": "none", "label": "Chưa có kết nối", "dev": (aw or {}).get('dev', '')}
+    dev = str(aw.get('dev') or '')
+    if aw.get('name') == 'wan':
+        pr = wan_proto or uci('get', 'network.wan.proto') or 'dhcp'
+        if pr == 'pppoe':
+            return {"kind": "pppoe", "label": "Cáp quang WAN (PPPoE)", "dev": dev}
+        return {"kind": "dhcp", "label": "Cáp mạng WAN (DHCP)", "dev": dev}
+    wproto = (uci('get', 'network.wwan.proto') or '').lower()
+    if dev.startswith('usb') or wproto == 'dhcp':
+        return {"kind": "usb4g", "label": "USB 4G / USB Tethering", "dev": dev}
+    return {"kind": "card4g", "label": "Card 4G / 5G", "dev": dev}
+
+
 def act_wan(d):
     from proxy.engine import reapply_later
 
     pr = d.get('proto')
     if pr not in ('dhcp', 'pppoe'):
         return bad("Chỉ hỗ trợ DHCP hoặc PPPoE")
+    uci('delete', 'network.wan.disabled')
+    uci('set', 'network.wan.auto=1')
     uci('set', f'network.wan.proto={pr}')
     uci('set', 'network.wan.metric=10')
     uci('set', 'network.wan.defaultroute=1')
@@ -250,15 +268,17 @@ def act_wan(d):
         uci('delete', 'network.wan.username')
         uci('delete', 'network.wan.password')
     if uci('get', 'network.wwan') == 'interface':
+        uci('set', 'network.wwan.disabled=1')
+        uci('set', 'network.wwan.auto=0')
         uci('set', 'network.wwan.metric=50')
         uci('set', 'network.wwan.defaultroute=0')
     uci('commit', 'network')
     pd = load_proxy_data()
     pd['settings']['internet_mode'] = pr
     save_proxy_data(pd)
-    later("ifdown wwan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wan", 1)
+    later("ifdown wwan 2>/dev/null; ifdown wwan_4 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wan", 1)
     reapply_later(18)
-    return good("Đã chuyển sang đầu vào WAN " + pr.upper() + ", đang kết nối…")
+    return good("Đã khóa sang đầu vào WAN " + pr.upper() + ", đang kết nối…")
 
 
 def get_board_model():
@@ -288,13 +308,15 @@ def _detect_usb_net_iface():
 
 
 def act_wan_mode(d):
-    """Chủ động chọn phương thức kết nối Internet ưu tiên:
-    Card 4G (card4g), USB 4G (usb4g), USB Tethering (usb_tether), WAN DHCP (dhcp) hoặc WAN PPPoE (pppoe).
+    """Chủ động chọn phương thức kết nối Internet:
+    - auto: Tự động (ưu tiên 4G/USB, tự dùng cáp WAN nếu cắm)
+    - card4g / usb4g / usb_tether: KHÓA CỨNG cổng dây WAN (disabled=1, auto=0), chỉ chạy 4G/USB!
+    - dhcp / pppoe: KHÓA CỨNG cổng 4G/USB (disabled=1, auto=0), chỉ chạy dây WAN!
     """
     from proxy.engine import reapply_later
 
     mode = str(d.get('mode', '')).strip().lower()
-    if mode not in ('card4g', 'usb4g', 'usb_tether', 'dhcp', 'pppoe'):
+    if mode not in ('auto', 'card4g', 'usb4g', 'usb_tether', 'dhcp', 'pppoe'):
         return bad("Phương thức kết nối không hợp lệ")
 
     pd = load_proxy_data()
@@ -302,54 +324,94 @@ def act_wan_mode(d):
     save_proxy_data(pd)
 
     MODE_LABELS = {
-        'card4g': 'Card 4G / 5G (MBIM / QMI)',
-        'usb4g': 'USB 4G (Dongle / HiLink / NCM)',
-        'usb_tether': 'USB Tethering (Chia sẻ mạng USB)',
-        'dhcp': 'WAN DHCP (Cáp mạng)',
-        'pppoe': 'WAN PPPoE (Cáp quang)',
+        'auto': 'Tự động (4G / USB / WAN)',
+        'card4g': 'Chỉ dùng Card 4G / 5G (MBIM / QMI)',
+        'usb4g': 'Chỉ dùng USB 4G (Dongle / HiLink / NCM)',
+        'usb_tether': 'Chỉ dùng USB Tethering (Chia sẻ mạng USB)',
+        'dhcp': 'Chỉ dùng WAN DHCP (Cáp mạng)',
+        'pppoe': 'Chỉ dùng WAN PPPoE (Cáp quang)',
     }
+
+    if mode == 'auto':
+        if uci('get', 'network.wan') == 'interface':
+            uci('delete', 'network.wan.disabled')
+            uci('set', 'network.wan.auto=1')
+            uci('set', 'network.wan.metric=30')
+            uci('set', 'network.wan.defaultroute=1')
+        if uci('get', 'network.wan6') == 'interface':
+            uci('delete', 'network.wan6.disabled')
+            uci('set', 'network.wan6.auto=1')
+        if uci('get', 'network.wwan') == 'interface':
+            uci('delete', 'network.wwan.disabled')
+            uci('set', 'network.wwan.auto=1')
+            uci('set', 'network.wwan.metric=10')
+            uci('set', 'network.wwan.defaultroute=1')
+        uci('commit', 'network')
+        later("/etc/init.d/network reload; sleep 1; ifup wwan 2>/dev/null; ifup wan 2>/dev/null", 1)
+        reapply_later(18)
+        return good(f"Đã bật chế độ {MODE_LABELS['auto']}")
 
     if mode in ('dhcp', 'pppoe'):
         if mode == 'pppoe' and not uci('get', 'network.wan.username'):
             return good("Đã chọn chế độ WAN PPPoE — hãy nhập tài khoản/mật khẩu rồi bấm Lưu & Quay PPPoE")
+        uci('delete', 'network.wan.disabled')
+        uci('set', 'network.wan.auto=1')
         uci('set', f'network.wan.proto={mode}')
         uci('set', 'network.wan.metric=10')
         uci('set', 'network.wan.defaultroute=1')
         if uci('get', 'network.wwan') == 'interface':
+            uci('set', 'network.wwan.disabled=1')
+            uci('set', 'network.wwan.auto=0')
             uci('set', 'network.wwan.metric=50')
             uci('set', 'network.wwan.defaultroute=0')
         uci('commit', 'network')
-        later("ifdown wwan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wan", 1)
+        later("ifdown wwan 2>/dev/null; ifdown wwan_4 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wan", 1)
         reapply_later(18)
-        return good(f"Đã chuyển đầu vào Internet sang {MODE_LABELS[mode]}")
+        return good(f"Đã chuyển đầu vào Internet sang {MODE_LABELS[mode]} (đã tắt cổng 4G/USB)")
 
-    # Chế độ Card 4G, USB 4G hoặc USB Tethering: ưu tiên wwan làm đường mạng chính (metric=10)
+    # Chế độ Card 4G, USB 4G hoặc USB Tethering: TẮT HẲN cổng WAN dây (disabled=1, auto=0) để cắm dây không tự chạy!
     if uci('get', 'network.wan') == 'interface':
+        uci('set', 'network.wan.disabled=1')
+        uci('set', 'network.wan.auto=0')
         uci('set', 'network.wan.metric=50')
         uci('set', 'network.wan.defaultroute=0')
+    if uci('get', 'network.wan6') == 'interface':
+        uci('set', 'network.wan6.disabled=1')
+        uci('set', 'network.wan6.auto=0')
+
+    wan_if = uci('get', 'network.wan.device') or uci('get', 'network.wan.ifname') or 'wan'
+    teardown_wan = (
+        f"ifdown wan 2>/dev/null; ifdown wan6 2>/dev/null; "
+        f"ip route del default dev {wan_if} 2>/dev/null; ip route del default dev eth0.2 2>/dev/null; "
+    )
 
     if mode == 'usb_tether':
         udev = _detect_usb_net_iface() or 'usb0'
         uci('set', 'network.wwan=interface')
+        uci('delete', 'network.wwan.disabled')
+        uci('set', 'network.wwan.auto=1')
         uci('set', 'network.wwan.proto=dhcp')
         uci('set', f'network.wwan.device={udev}')
         uci('set', f'network.wwan.ifname={udev}')
         uci('set', 'network.wwan.metric=10')
         uci('set', 'network.wwan.defaultroute=1')
         uci('commit', 'network')
-        later("ifdown wan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wwan", 1)
+        later(teardown_wan + "/etc/init.d/network reload; sleep 1; ifup wwan", 1)
         reapply_later(18)
-        return good(f"Đã chuyển sang {MODE_LABELS[mode]} ({udev})")
+        return good(f"Đã chuyển sang {MODE_LABELS[mode]} ({udev}) và khóa cổng WAN dây")
 
     if uci('get', 'network.wwan') == 'interface':
+        uci('delete', 'network.wwan.disabled')
+        uci('set', 'network.wwan.auto=1')
         uci('set', 'network.wwan.metric=10')
         uci('set', 'network.wwan.defaultroute=1')
         uci('commit', 'network')
-        later("ifdown wan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wwan", 1)
+        later(teardown_wan + "/etc/init.d/network reload; sleep 1; ifup wwan", 1)
         reapply_later(18)
-        return good(f"Đã chọn đầu vào Internet ưu tiên: {MODE_LABELS[mode]}")
+        return good(f"Đã khóa sang {MODE_LABELS[mode]} (đã tắt cổng WAN dây)")
     uci('commit', 'network')
-    return good(f"Đã chọn chế độ {MODE_LABELS[mode]} — hãy kiểm tra cấu hình và bấm Lưu & Kết nối 4G")
+    later(teardown_wan + "/etc/init.d/network reload", 1)
+    return good(f"Đã khóa chế độ {MODE_LABELS[mode]} (đã tắt cổng WAN dây) — hãy cấu hình 4G và bấm Lưu & Kết nối 4G")
 
 
 def act_lan(d):

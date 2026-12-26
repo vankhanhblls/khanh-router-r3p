@@ -635,6 +635,7 @@ def act_lte_save(d):
             log(pmsg)
     uci('delete', 'network.wwan')
     uci('set', 'network.wwan=interface')
+    uci('set', 'network.wwan.auto=1')
     uci('set', f'network.wwan.proto={mode}')
     uci('set', f'network.wwan.device={dev}')
     uci('set', f'network.wwan.metric={metric}')

@@ -2,13 +2,11 @@ import os
 import re
 import threading
 
-VERSION = '15.0.0'
+VERSION = '15.1.0'
 CHANGELOG = (
-    "15.0.0: Thêm nút Test Ping VPN ngay trang chủ, sửa triệt để lỗi không ping được máy chủ VPN/Proxy "
-    "(ưu tiên IPv4, tự dự phòng DNS 1.1.1.1, hỗ trợ Cloudflare Trace + generate_204 + tương thích Xray), "
-    "thêm Combobox chọn loại kết nối (Card 4G / USB 4G / USB Tethering / WAN DHCP / WAN PPPoE), "
-    "hiển thị sơ đồ trực quan giao diện mạng thời gian thực (Realtime), mã hóa gói hệ thống & ký số RSA-2048 "
-    "chống bung sửa ROM khi build, và hỗ trợ build thêm ROM cho Xiaomi Mi Router 3G (R3G)."
+    "15.1.0: Khóa chặt phương thức kết nối đầu vào (chọn Card 4G/USB sẽ tự tắt cổng dây WAN; thêm chế độ Tự động "
+    "và hiển thị đúng đường mạng đang chạy thực tế), hiển thị bảng thông tin nhà phát triển & ủng hộ 3 giây sau đăng nhập, "
+    "và nâng cấp ẩn công suất phát sóng Wi-Fi mạnh (vùng công suất cao BO, 28 dBm tối đa phần cứng, Beamforming/LDPC/STBC, kênh 5G 149) cho Xiaomi R3P & R3G."
 )
 
 DEFAULT_USER = 'admin'
@@ -55,10 +53,12 @@ HT_RE = re.compile(r'^(NOHT|(HT|VHT|HE|EHT)(20|40|80|160))$')
 
 PTYPES = {'http', 'https', 'socks4', 'socks5', 'vmess', 'vless'}
 RADIOS = ('radio0', 'radio1')
-TXP_PRESETS = {"low": 8, "mid": 14, "high": 20, "max": 0}
+TXP_PRESETS = {"low": 14, "mid": 20, "high": 24, "max": 28}
+WIFI_BOOST_COUNTRY = 'BO'
+WIFI_BOOST_TXPOWER = 28
 
 SETTINGS_DEF = {
-    "internet_mode": "card4g",
+    "internet_mode": "auto",
     "global_on": False,
     "global_proxy": "",
     "failover": [],

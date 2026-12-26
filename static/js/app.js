@@ -29,13 +29,15 @@ const IC = {
 };
 
 const CONN_MODE_OPTS = [
-  ['card4g', 'Card 4G / 5G (M.2 / Mini PCIe)'],
-  ['usb4g', 'USB 4G (Dongle / HiLink / NCM)'],
-  ['usb_tether', 'USB Tethering (Chia sẻ từ điện thoại)'],
-  ['dhcp', 'Cáp mạng WAN (DHCP tự động)'],
-  ['pppoe', 'Cáp quang WAN (Quay số PPPoE)']
+  ['auto', 'Tự động (Ưu tiên 4G/USB · dự phòng dây WAN)'],
+  ['card4g', 'Chỉ dùng Card 4G / 5G (khóa dây WAN)'],
+  ['usb4g', 'Chỉ dùng USB 4G (khóa dây WAN)'],
+  ['usb_tether', 'Chỉ dùng USB Tethering (khóa dây WAN)'],
+  ['dhcp', 'Chỉ dùng Cáp WAN DHCP (khóa 4G/USB)'],
+  ['pppoe', 'Chỉ dùng Cáp WAN PPPoE (khóa 4G/USB)']
 ];
 const CONN_MODE_SHORT = {
+  auto: 'Tự động',
   card4g: 'Card 4G / 5G',
   usb4g: 'USB 4G',
   usb_tether: 'USB Tethering',
@@ -59,6 +61,8 @@ let S = null;
 let RT = null;
 let CSRF_TOK = '';
 let HOME_VPN_PING = { busy: false, res: null };
+let DEV_SPLASH_TIMERS = [];
+let PENDING_DEV_SPLASH = false;
 let page = localStorage.kh_pg || 'home';
 if (!PAGES.some(p => p[0] === page)) page = 'home';
 let guideShownOnce = false;
@@ -90,7 +94,13 @@ function copyText(txt, label) {
 }
 
 function modal(h) { $('#mbody').innerHTML = h; $('#modal').classList.add('on'); }
-function closeModal() { $('#modal').classList.remove('on'); }
+function clearDevSplashTimers() {
+  while (DEV_SPLASH_TIMERS.length) clearTimeout(DEV_SPLASH_TIMERS.pop());
+}
+function closeModal() {
+  clearDevSplashTimers();
+  $('#modal').classList.remove('on');
+}
 
 const bytes = b => { b = +b || 0; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return b.toFixed(i ? 1 : 0) + ' ' + u[i]; };
 const speedMbps = bps => { bps = +bps || 0; const mbps = (bps * 8) / 1e6; return mbps >= 0.1 ? mbps.toFixed(1) + ' Mbps' : (bps >= 1024 ? (bps / 1024).toFixed(0) + ' KB/s' : '0.0 Mbps'); };
@@ -145,11 +155,53 @@ async function doLogin(e) {
   const btn = $('#lbtn'); btn.disabled = true; btn.textContent = 'Đang đăng nhập…';
   try {
     const r = await call('/api/login', { user: $('#luser').value, password: $('#lpw').value, ts: Math.floor(Date.now() / 1000) });
-    if (r.ok) { $('#login').style.display = 'none'; $('#lpw').value = ''; await load(); }
-    else { errEl.textContent = r.error || 'Sai thông tin đăng nhập'; errEl.style.display = 'block'; }
+    if (r.ok) {
+      PENDING_DEV_SPLASH = true;
+      $('#login').style.display = 'none';
+      $('#lpw').value = '';
+      await load();
+    } else { errEl.textContent = r.error || 'Sai thông tin đăng nhập'; errEl.style.display = 'block'; }
   } catch (ex) { errEl.textContent = 'Không kết nối được bộ định tuyến'; errEl.style.display = 'block'; }
   finally { btn.disabled = false; btn.textContent = 'Đăng nhập'; }
   return false;
+}
+
+function openDevSplash3s() {
+  clearDevSplashTimers();
+  modal(`
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
+      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.1.0')}</h2>
+      <span class="tag b mono" id="dev-sp-cnt">Tự đóng sau 3s</span>
+    </div>
+    <p class="hint" style="margin:0 0 12px">Cảm ơn bạn đã sử dụng phần mềm! Nếu thấy hữu ích, hãy ủng hộ tác giả một ly cà phê để tiếp tục phát triển các bản ROM mới.</p>
+    <div class="tbl" style="margin-bottom:12px"><table>
+      <tr><td class="mute">Nhà phát triển</td><td><b>Văn Khánh</b></td></tr>
+      <tr><td class="mute">Facebook</td><td><a href="https://www.facebook.com/vankhanhdigital/" target="_blank">facebook.com/vankhanhdigital</a></td></tr>
+      <tr><td class="mute">Zalo / Hỗ trợ</td><td class="mono"><b>0325456250</b></td></tr>
+    </table></div>
+    <div class="donate-box">
+      <div class="mute" style="font-size:12px;font-weight:600">Ủng hộ phát triển — Ngân hàng Quân đội (MB Bank)</div>
+      <div class="donate-stk">0325456250</div>
+      <div style="font-size:13px;margin-bottom:10px">Chủ tài khoản: <b>VĂN KHÁNH</b></div>
+      <div class="row" style="gap:8px">
+        <button class="btn s n" onclick="copyText('0325456250','STK MB Bank 0325456250')">${ico('copy', 13)} Sao chép STK</button>
+        <a class="btn s b n" href="https://zalo.me/0325456250" target="_blank">Nhắn Zalo</a>
+        <button class="btn s g n" onclick="closeDevSplash()">Đóng ngay</button>
+      </div>
+    </div>
+    <div class="dev-splash-bar"><div class="dev-splash-fill"></div></div>
+  `);
+  DEV_SPLASH_TIMERS.push(setTimeout(() => { const e = $('#dev-sp-cnt'); if (e) e.textContent = 'Tự đóng sau 2s'; }, 1000));
+  DEV_SPLASH_TIMERS.push(setTimeout(() => { const e = $('#dev-sp-cnt'); if (e) e.textContent = 'Tự đóng sau 1s'; }, 2000));
+  DEV_SPLASH_TIMERS.push(setTimeout(() => closeDevSplash(), 3000));
+}
+
+function closeDevSplash() {
+  closeModal();
+  if (S && !S.first_run_done && !guideShownOnce) {
+    guideShownOnce = true;
+    openGuideModal();
+  }
 }
 
 async function doLogout() { await call('/api/logout', {}).catch(() => {}); location.reload(); }
@@ -234,12 +286,15 @@ async function finishGuide() {
 async function load() {
   S = await call('/api/state');
   if (S && S.wan && S.wan.mode && typeof WAN_UI !== 'undefined' && !WAN_UI.userPicked) {
-    WAN_UI.mode = S.wan.mode;
+    WAN_UI.mode = (S.wan.mode === 'auto' ? (S.wan.actual_kind === 'dhcp' || S.wan.actual_kind === 'pppoe' ? S.wan.actual_kind : 'card4g') : S.wan.mode);
   }
   nav();
   updHeader();
   render();
-  if (!S.first_run_done && !guideShownOnce) {
+  if (PENDING_DEV_SPLASH) {
+    PENDING_DEV_SPLASH = false;
+    openDevSplash3s();
+  } else if (!S.first_run_done && !guideShownOnce) {
     guideShownOnce = true;
     openGuideModal();
   }
@@ -328,8 +383,10 @@ function vHome() {
   const w = S.wan || {}, ld = S.lte_dash || {}, rt = RT || {}, sy = S.sys || {};
   const d = S.data || {}, st = d.settings || {}, pxs = d.proxies || [];
   const activeVpn = pxs.find(p => p.id === st.global_proxy) || (S.vpn_server ? pxs.find(p => p.id === S.vpn_server.id) : null) || pxs[0] || null;
-  const curMode = (rt.wan_mode || w.mode || st.internet_mode || 'card4g');
-  const using4g = curMode === 'card4g' || curMode === 'usb4g' || curMode === 'usb_tether' || w.active_name === 'wwan';
+  const curMode = (rt.wan_mode || w.mode || st.internet_mode || 'auto');
+  const actualKind = rt.wan_actual_kind || w.actual_kind || (w.up ? (w.active_name === 'wan' ? (w.proto === 'pppoe' ? 'pppoe' : 'dhcp') : 'card4g') : 'none');
+  const actualLabel = rt.wan_actual_label || w.actual_label || (actualKind === 'none' ? 'Chưa có kết nối' : (CONN_MODE_SHORT[actualKind] || actualKind));
+  const using4g = (actualKind === 'card4g' || actualKind === 'usb4g') || (actualKind === 'none' && (curMode === 'card4g' || curMode === 'usb4g' || curMode === 'usb_tether'));
   const online = !!w.up || !!ld.up;
   const vpnOn = !!S.vpn_running;
   const vpnUpSec = (rt.vpn_uptime != null ? rt.vpn_uptime : S.vpn_uptime) || 0;
@@ -367,7 +424,10 @@ function vHome() {
   const vpnPingDisp = (HOME_VPN_PING.res && HOME_VPN_PING.res.ok)
     ? HOME_VPN_PING.res.ping
     : (activeVpn && activeVpn.status === 'Live' ? (activeVpn.ping || (activeVpn.tcp > 0 ? activeVpn.tcp + 'ms' : 'Live')) : (activeVpn && activeVpn.tcp > 0 ? 'TCP ' + activeVpn.tcp + 'ms' : 'Chưa đo'));
-  const bigModeTag = curMode === 'usb4g' ? 'USB' : (curMode === 'usb_tether' ? 'TETH' : (using4g ? (ld.net_type && ld.net_type.includes('5G') ? '5G' : '4G') : 'WAN'));
+  const bigModeTag = actualKind === 'dhcp' || actualKind === 'pppoe'
+    ? 'WAN'
+    : (actualKind === 'usb4g' || curMode === 'usb4g' ? 'USB' : (curMode === 'usb_tether' ? 'TETH' : (using4g ? (ld.net_type && ld.net_type.includes('5G') ? '5G' : '4G') : 'WAN')));
+  const heroWanTitle = online ? actualLabel : (CONN_MODE_SHORT[curMode] || 'Trạng thái Internet');
 
   const svgLink = (id, cls, lblId, lblTxt) => `
     <div class="tp-link ${cls}" id="${id}">
@@ -394,7 +454,7 @@ function vHome() {
       </div>
       <div class="hero-info">
         <div class="hero-title">
-          <h2>${esc(CONN_MODE_SHORT[curMode] || 'Trạng thái 4G')}</h2>
+          <h2 id="h-wan-title">${esc(heroWanTitle)}</h2>
           <span class="hbadge ${online ? '' : 'warn'}" id="h-wan-badge">${online ? 'Đã kết nối' : 'Chưa kết nối'}</span>
         </div>
         ${using4g ? `
@@ -451,7 +511,7 @@ function vHome() {
     <div class="topo-head">
       <h2><span class="ch-ic">${ico('activity', 18)} Sơ đồ trực quan giao diện mạng (Realtime)</span></h2>
       <div class="topo-meta">
-        <span class="tag b mono" id="tp-iface-tag">${esc(wanDev)} · ${esc(CONN_MODE_SHORT[curMode] || curMode)}</span>
+        <span class="tag b mono" id="tp-iface-tag">${esc(wanDev)} · ${esc(online ? actualLabel : (CONN_MODE_SHORT[curMode] || curMode))}</span>
         ${romSec.sealed ? `<span class="tag g">ROM đã ký số RSA-2048</span>` : ''}
         <span class="live-badge"><span class="live-pulse"></span>Thời gian thực</span>
       </div>
@@ -512,9 +572,9 @@ function vHome() {
       <!-- NODE 4: WAN / 4G / USB INTERFACE -->
       <div class="tp-node ${online ? 'active' : 'off'}" id="tp-n-wan" onclick="setPage('wan')" title="Nhấn để cài đặt 4G / USB / WAN">
         <div class="tp-top">
-          <div class="tp-ic">${ico(curMode === 'usb4g' || curMode === 'usb_tether' ? 'usb' : (using4g ? 'lte' : 'cable'), 18)}</div>
+          <div class="tp-ic">${ico(actualKind === 'usb4g' || curMode === 'usb4g' || curMode === 'usb_tether' ? 'usb' : (using4g ? 'lte' : 'cable'), 18)}</div>
           <div class="tp-ttl">
-            <b id="tp-wan-title">${esc(CONN_MODE_SHORT[curMode] || 'Internet')}</b>
+            <b id="tp-wan-title">${esc(online ? actualLabel : (CONN_MODE_SHORT[curMode] || 'Internet'))}</b>
             <small class="mono" id="tp-wan-dev">${esc(wanDev)} · ${online ? 'Trực tuyến' : 'Ngoại tuyến'}</small>
           </div>
         </div>
@@ -600,7 +660,7 @@ function vHome() {
 
 async function changeHomeWanMode(mode) {
   if (!mode) return;
-  if (typeof WAN_UI !== 'undefined') {
+  if (typeof WAN_UI !== 'undefined' && mode !== 'auto') {
     WAN_UI.mode = (mode === 'usb_tether' ? 'usb4g' : mode);
     WAN_UI.userPicked = true;
   }
@@ -662,6 +722,8 @@ async function pollRealtime() {
       S.wan.active_name = r.wan_name;
       S.wan.dev = r.wan_dev || S.wan.dev;
       S.wan.mode = r.wan_mode || S.wan.mode;
+      S.wan.actual_kind = r.wan_actual_kind || S.wan.actual_kind;
+      S.wan.actual_label = r.wan_actual_label || S.wan.actual_label;
       S.wan.ip = r.wan_ip;
       S.wan.ping = r.ping;
     }
@@ -692,6 +754,9 @@ async function pollRealtime() {
       const tsp = $('#tp-speed'); if (tsp) tsp.textContent = speedMbps(r.rx);
       const twp = $('#tp-wan-ping'); if (twp) twp.textContent = (r.ping != null && r.ping >= 0) ? (r.ping + ' ms') : '—';
       const twd = $('#tp-wan-dev'); if (twd) twd.textContent = (r.wan_dev || 'wwan0') + ' · ' + (online ? 'Trực tuyến' : 'Ngoại tuyến');
+      const twt = $('#tp-wan-title'); if (twt && r.wan_actual_label) twt.textContent = online ? r.wan_actual_label : (CONN_MODE_SHORT[r.wan_mode] || 'Internet');
+      const tit = $('#tp-iface-tag'); if (tit && r.wan_actual_label) tit.textContent = (r.wan_dev || 'wwan0') + ' · ' + (online ? r.wan_actual_label : (CONN_MODE_SHORT[r.wan_mode] || ''));
+      const hwt = $('#h-wan-title'); if (hwt && r.wan_actual_label) hwt.textContent = online ? r.wan_actual_label : (CONN_MODE_SHORT[r.wan_mode] || 'Trạng thái Internet');
       const l1 = $('#tp-l1'); if (l1) l1.className = 'tp-link ' + ((r.clients || 0) > 0 ? 'ok ' : '') + flow;
       const l2 = $('#tp-l2'); if (l2) l2.className = 'tp-link ' + (r.vpn_running ? ('vpn ' + flow) : 'bypass');
       const l3 = $('#tp-l3'); if (l3) l3.className = 'tp-link ' + (online ? ('ok ' + flow) : 'err');

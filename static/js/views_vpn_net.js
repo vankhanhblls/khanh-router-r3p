@@ -293,10 +293,10 @@ function vWifi() {
         </div>
         <div><label>Kênh phát</label><select id="wf_c_${id}">${chs.map(c => `<option value="${c}" ${String(w.channel) === c ? 'selected' : ''}>${c === 'auto' ? 'Tự động' : 'Kênh ' + c}</option>`).join('')}</select></div>
         <div><label>Công suất phát</label><select id="wf_t_${id}">
-          <option value="" ${!w.txpower ? 'selected' : ''}>Tối đa (mặc định)</option>
-          <option value="high" ${String(w.txpower) === '20' ? 'selected' : ''}>Cao (20 dBm)</option>
-          <option value="mid" ${String(w.txpower) === '14' ? 'selected' : ''}>Vừa (14 dBm)</option>
-          <option value="low" ${String(w.txpower) === '8' ? 'selected' : ''}>Thấp (8 dBm)</option>
+          <option value="max" ${(!w.txpower || Number(w.txpower) >= 26) ? 'selected' : ''}>Tối đa — Công suất cao (Mặc định)</option>
+          <option value="high" ${String(w.txpower) === '24' ? 'selected' : ''}>Cao (24 dBm)</option>
+          <option value="mid" ${String(w.txpower) === '20' ? 'selected' : ''}>Vừa (20 dBm)</option>
+          <option value="low" ${String(w.txpower) === '14' ? 'selected' : ''}>Thấp (14 dBm)</option>
         </select></div>
       </div>
       <div class="row" style="margin-top:12px">
