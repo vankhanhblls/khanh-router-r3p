@@ -414,18 +414,19 @@ class TestKhanhOsLite(unittest.TestCase):
             self.assertEqual(pj['tcp'], 22)
             self.assertEqual(pj['ip_out'], '45.32.10.20')
 
-        # Kiểm tra /api/state và /api/realtime trả đủ trường cho Sơ đồ realtime
+        # Kiểm tra /api/state và /api/realtime trả đủ trường cho Sơ đồ realtime & OTA (ẩn rom_security khỏi UI)
         sr = client.get('/api/state')
         self.assertEqual(sr.status_code, 200)
         sj = sr.get_json()
         self.assertIn('model', sj['sys'])
-        self.assertIn('rom_security', sj)
+        self.assertNotIn('rom_security', sj)
+        self.assertIn('ota', sj)
         self.assertIn('vpn_server', sj)
 
         rr = client.get('/api/realtime')
         self.assertEqual(rr.status_code, 200)
         rj = rr.get_json()
-        for k in ('wan_mode', 'wan_dev', 'vpn_server', 'model', 'clients', 'conns'):
+        for k in ('wan_mode', 'wan_dev', 'vpn_server', 'model', 'clients', 'conns', 'ota'):
             self.assertIn(k, rj)
 
         # 4. Kiểm tra đủ 5 loại kết nối trong act_wan_mode (kể cả usb_tether)
@@ -594,9 +595,9 @@ class TestKhanhOsLite(unittest.TestCase):
             act_4g = si.detect_actual_wan_source({'up': True, 'name': 'wwan', 'dev': 'wwan0'})
             self.assertEqual(act_4g['kind'], 'card4g')
 
-        # 2. Kiểm tra Splash thông tin nhà phát triển 3 giây sau login trong app.js
+        # 2. Kiểm tra Splash thông tin nhà phát triển 5 giây sau login trong app.js
         app_js = pathlib.Path(ROOT, 'static', 'js', 'app.js').read_text(encoding='utf-8')
-        for tok in ('PENDING_DEV_SPLASH = true', 'openDevSplash3s', '3000', 'Văn Khánh', '0325456250', 'MB Bank'):
+        for tok in ('PENDING_DEV_SPLASH = true', 'openDevSplash5s', '5000', 'Tự đóng sau 5s', 'Văn Khánh', '0325456250', 'MB Bank'):
             self.assertIn(tok, app_js)
 
         # 3. Kiểm tra nâng cấp ẩn phát sóng Wi-Fi công suất cao (country=BO, txpower=28, Beamforming, LDPC, STBC)
@@ -619,6 +620,85 @@ class TestKhanhOsLite(unittest.TestCase):
         prep = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
         for tok in ("country='BO'", "txpower='28'", "channel='149'", "mu_beamformer='1'", 'iw reg set BO'):
             self.assertIn(tok, prep)
+
+    def test_12_ota_server_updater_button_spinners_5s_splash_and_hidden_integrity_ui(self):
+        """Kiểm tra v15.2.0: OTA cập nhật từ máy chủ (R3P/R3G, tự động/thủ công/thông báo, không lộ GitHub),
+        vòng quay & chống nhấn đúp nút bấm, ẩn mục Toàn vẹn Firmware khỏi UI, và Splash 5 giây sau login.
+        """
+        import hashlib
+        import json
+        import core.updater as upd
+        import proxy.smart_egress as se
+
+        ota_db = os.path.join(self.tmp.name, 'ota.json')
+        fake_bin = os.path.join(self.tmp.name, 'khanh-router-r3g-v16.0.0-sysupgrade.bin')
+        bin_data = b'KHANH_TEST_SYSUPGRADE' + (b'\xAA' * (5 * 1024 * 1024 + 128))
+        with open(fake_bin, 'wb') as f:
+            f.write(bin_data)
+        bin_sha = hashlib.sha256(bin_data).hexdigest()
+
+        fake_release = {
+            "tag_name": "v16.0.0-r3p-r3g",
+            "published_at": "2026-12-26T12:00:00Z",
+            "assets": [
+                {"name": "khanh-router-r3p-v16.0.0-sysupgrade.bin", "size": 20700000, "browser_download_url": "https://example.invalid/r3p.bin"},
+                {"name": "khanh-router-r3g-v16.0.0-sysupgrade.bin", "size": len(bin_data), "browser_download_url": "https://example.invalid/r3g.bin"},
+                {"name": "SHA256SUMS.txt", "size": 200, "browser_download_url": "https://example.invalid/SHA256SUMS.txt"},
+            ],
+        }
+        fake_sha_txt = f"{bin_sha}  khanh-router-r3g-v16.0.0-sysupgrade.bin\n"
+
+        with patch.object(upd, 'OTA_DB', ota_db), \
+             patch.object(upd, 'detect_board_id', return_value='r3g'), \
+             patch.object(se, 'smart_fetch', side_effect=[
+                 (json.dumps(fake_release).encode('utf-8'), 'Trực tiếp'),
+                 (fake_sha_txt.encode('utf-8'), 'Trực tiếp'),
+             ]):
+            res = upd.act_ota_check({})
+            self.assertTrue(res['ok'])
+            self.assertNotIn('github', res['msg'].lower())
+            self.assertIn('máy chủ', res['msg'].lower())
+            st = res['ota']
+            self.assertTrue(st['has_update'])
+            self.assertEqual(st['latest_ver'], '16.0.0')
+            self.assertEqual(st['board'], 'r3g')
+            self.assertEqual(st['asset_name'], 'khanh-router-r3g-v16.0.0-sysupgrade.bin')
+            # Public OTA state tuyệt đối không lộ URL hay tên GitHub
+            self.assertNotIn('github', json.dumps(st).lower())
+            self.assertNotIn('download_url', st)
+
+            # Kiểm tra cấu hình Tự động / Thủ công
+            rc1 = upd.act_ota_config({'auto_update': False})
+            self.assertTrue(rc1['ok'])
+            self.assertFalse(rc1['ota']['auto_update'])
+
+        # Kiểm tra xác thực file .bin (đúng SHA-256 -> pass, sai SHA-256 -> từ chối)
+        with patch('shutil.which', return_value=None):
+            ok_v, sha_v = upd.verify_sysupgrade_bin(fake_bin, expected_sha256=bin_sha)
+            self.assertTrue(ok_v)
+            self.assertEqual(sha_v, bin_sha)
+            bad_v, err_v = upd.verify_sysupgrade_bin(fake_bin, expected_sha256='0' * 64)
+            self.assertFalse(bad_v)
+            self.assertIn('SHA-256', err_v)
+
+        # Kiểm tra giao diện: Ẩn hoàn toàn mục Toàn vẹn Firmware & Chữ ký số ROM, KHÔNG lộ GitHub,
+        # có vòng quay nút bấm (lockBtn/BUSY_ACTIONS/.spin), có OTA máy chủ, và Splash 5 giây
+        all_ui = '\n'.join(
+            f.read_text(encoding='utf-8')
+            for f in [pathlib.Path(ROOT, 'templates', 'index.html')] + sorted(pathlib.Path(ROOT, 'static', 'js').glob('*.js'))
+        )
+        for hidden_txt in ('Toàn vẹn Firmware', 'Chữ ký số ROM', 'RSA-2048', 'HMAC-SHA256-CTR', 'github'):
+            self.assertNotIn(hidden_txt.lower(), all_ui.lower(), f'Không được hiển thị {hidden_txt!r} trên giao diện!')
+        for req_ui in ('lockBtn', 'BUSY_ACTIONS', 'is-loading', 'openDevSplash5s', 'otaCheck', 'otaSetMode', 'otaApply', 'otaUpload', 'Cập nhật tự động', 'Cập nhật thủ công', 'Kiểm tra cập nhật', 'otapill'):
+            self.assertIn(req_ui, all_ui)
+
+        # Kiểm tra /etc/sysupgrade.conf chỉ giữ dữ liệu người dùng, KHÔNG giữ khanh_os.pkg cũ
+        prep = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
+        self.assertIn('/etc/sysupgrade.conf', prep)
+        sysup_block = prep.split('/etc/sysupgrade.conf', 1)[1].split('EOF', 1)[0]
+        self.assertIn('/root/router_ui/proxy_data.json', sysup_block)
+        self.assertIn('/root/router_ui/ota.json', sysup_block)
+        self.assertNotIn('khanh_os.pkg', sysup_block)
 
 
 if __name__ == '__main__':

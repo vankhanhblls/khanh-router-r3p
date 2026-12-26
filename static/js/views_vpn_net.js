@@ -216,7 +216,11 @@ function saveProxyItem() {
   }).then(r => { if (r && r.ok) VPN_EDIT = null; });
 }
 
-async function vpnTestOne(id) {
+async function vpnTestOne(id, btnEl) {
+  const trigger = btnEl || LAST_CLICKED_BTN;
+  LAST_CLICKED_BTN = null;
+  const lk = lockBtn(trigger, 'Đang đo…');
+  if (lk.blocked) return;
   const el = $('#vi_' + id);
   if (el) el.innerHTML = '<span style="color:var(--amb)">Đang đo ping &amp; kiểm tra rò rỉ DNS…</span>';
   try {
@@ -230,9 +234,22 @@ async function vpnTestOne(id) {
         ? `<span style="color:var(--ok);font-weight:600">● ${esc(r.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>${r.dns_ip ? ` <span class="tag ${r.dns_match ? 'g' : 'a'}">${r.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
         : `<span style="color:var(--red);font-weight:600">● ${esc(r.error || 'Không phản hồi')}</span>${tcpTag}`;
     }
-  } catch (e) {}
+  } catch (e) {
+  } finally {
+    lk.release();
+  }
 }
-async function vpnTestAll() { for (const p of (S.data.proxies || [])) await vpnTestOne(p.id); }
+async function vpnTestAll() {
+  const trigger = LAST_CLICKED_BTN;
+  LAST_CLICKED_BTN = null;
+  const lk = lockBtn(trigger, 'Đang test tất cả…');
+  if (lk.blocked) return;
+  try {
+    for (const p of (S.data.proxies || [])) await vpnTestOne(p.id, null);
+  } finally {
+    lk.release();
+  }
+}
 async function vpnCopyLink(id) { const r = await go('vpn_link', { id }, { reload: false }); if (r && r.link) copyText(r.link, 'Link VPN'); }
 
 // ---- Mạng nội bộ (LAN) + Danh sách thiết bị ----
@@ -317,11 +334,72 @@ function saveWifiBand(id) {
   }, { ask: 'Lưu cấu hình Wi-Fi? Thiết bị đang nối Wi-Fi sẽ kết nối lại sau vài giây.' });
 }
 
-// ---- Hệ thống (GMT+7, Bảo mật ROM, Mật khẩu, Điều khiển) ----
+// ---- Hệ thống (Cập nhật từ máy chủ, GMT+7, Mật khẩu, Điều khiển) ----
+function renderOtaStatusHTML(ota) {
+  ota = ota || {};
+  const busy = !!ota.busy;
+  const hasUpd = !!ota.has_update;
+  const cls = busy ? 'busy' : (ota.status === 'error' ? 'err' : (hasUpd ? 'has-upd' : ''));
+  let headline = `Đang ở phiên bản hiện tại v${esc((S && S.ver) || ota.current_ver || '')}`;
+  if (busy) headline = ota.progress || 'Đang xử lý cập nhật từ máy chủ…';
+  else if (ota.status === 'error') headline = ota.error || 'Không kết nối được tới máy chủ cập nhật';
+  else if (hasUpd && ota.latest_ver) headline = `Có bản cập nhật mới v${esc(ota.latest_ver)} trên máy chủ`;
+  else if (ota.status === 'up_to_date') headline = `Hệ thống đang ở phiên bản mới nhất (v${esc(ota.current_ver || '')})`;
+
+  const sizeTxt = ota.asset_size ? ` · ${bytes(ota.asset_size)}` : '';
+  const chkTxt = ota.last_check ? ts2str(ota.last_check) : 'Chưa kiểm tra';
+  return `<div class="ota-box ${cls}">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+      ${busy ? '<span class="spin" aria-hidden="true"></span>' : ''}
+      <b>${headline}</b>
+      ${hasUpd && !busy ? `<span class="tag g">Bản mới v${esc(ota.latest_ver)}</span>` : ''}
+    </div>
+    <div class="mute" style="font-size:12px">
+      Phiên bản đang chạy: <b class="mono">v${esc((S && S.ver) || '')}</b>
+      ${ota.latest_ver ? ` · Mới nhất trên máy chủ: <b class="mono">v${esc(ota.latest_ver)}</b>${sizeTxt}` : ''}
+      · Kiểm tra gần nhất: ${esc(chkTxt)}
+    </div>
+  </div>`;
+}
+
 function vSys() {
   const tm = S.time || {};
-  const sec = S.rom_security || {};
-  return `<div class="grid g2">
+  const ota = S.ota || {};
+  const isAuto = !!ota.auto_update;
+  return `
+  <div class="card">
+    <h2><span class="ch-ic">${ico('dl', 18)} Cập nhật hệ thống từ máy chủ</span>
+      <span class="tag ${ota.has_update ? 'g' : 'b'}">${ota.has_update ? 'Có bản cập nhật mới' : ('v' + esc(S.ver || ''))}</span>
+    </h2>
+    <div id="ota-status-wrap">${renderOtaStatusHTML(ota)}</div>
+
+    <label>Chế độ cập nhật</label>
+    <div class="ota-mode-row">
+      <button type="button" class="ota-mode-btn ${!isAuto ? 'on' : ''}" onclick="otaSetMode(false)">
+        <b>Cập nhật thủ công</b>
+        <small>Thông báo khi máy chủ có bản mới để bạn chủ động tải và cập nhật.</small>
+      </button>
+      <button type="button" class="ota-mode-btn ${isAuto ? 'on' : ''}" onclick="otaSetMode(true)">
+        <b>Cập nhật tự động</b>
+        <small>Tự động kiểm tra máy chủ định kỳ, đối chiếu tệp mới nhất và cập nhật.</small>
+      </button>
+    </div>
+
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn n" ${ota.busy ? 'disabled' : ''} onclick="otaCheck()">${ico('refresh', 14)} Kiểm tra cập nhật</button>
+      ${ota.has_update ? `<button class="btn ok n" ${ota.busy ? 'disabled' : ''} onclick="otaApply(false)">${ico('dl', 14)} Cập nhật ngay v${esc(ota.latest_ver || '')}</button>` : `<button class="btn g n" ${ota.busy ? 'disabled' : ''} onclick="otaApply(true)">Tải &amp; Cài lại bản mới nhất từ máy chủ</button>`}
+    </div>
+
+    <div class="sep"></div>
+    <label for="ota_file">Cập nhật thủ công bằng tệp .bin từ máy tính / điện thoại</label>
+    <div class="row">
+      <input id="ota_file" type="file" accept=".bin">
+      <button class="btn b n" ${ota.busy ? 'disabled' : ''} onclick="otaUpload()">${ico('dl', 14)} Tải lên &amp; Cập nhật thủ công</button>
+    </div>
+    <p class="hint">Hệ thống tự động kiểm tra tương thích phần cứng và mã toàn vẹn trước khi nạp, đồng thời giữ lại cấu hình 4G, VPN và Wi-Fi của bạn.</p>
+  </div>
+
+  <div class="grid g2">
     <div class="card">
       <h2>Thời gian hệ thống (Cố định GMT+7)</h2>
       <div class="tbl" style="margin-bottom:12px"><table>
@@ -345,17 +423,6 @@ function vSys() {
     </div>
   </div>
   <div class="card">
-    <h2>Toàn vẹn Firmware &amp; Chữ ký số ROM
-      <span class="tag ${sec.sealed && sec.verified ? 'g' : 'b'}">${sec.sealed && sec.verified ? 'Đã xác thực hợp lệ' : 'Chế độ phát triển'}</span>
-    </h2>
-    <div class="tbl"><table>
-      <tr><td class="mute">Phần cứng</td><td><b>${esc((S.sys && S.sys.model) || 'KHANH 4G Router')}</b></td></tr>
-      <tr><td class="mute">Chữ ký số</td><td class="mono">${esc(sec.sig_alg || 'RSA-2048-SHA256')}</td></tr>
-      <tr><td class="mute">Mã hóa gói hệ thống</td><td class="mono">${esc(sec.enc_alg || 'HMAC-SHA256-CTR')}</td></tr>
-      <tr><td class="mute">Mã bản dựng / Tệp bảo vệ</td><td class="mono">${sec.sealed ? (esc(sec.build_id || '—') + ' · ' + (sec.checked_files || 0) + ' tệp') : 'Chỉ kích hoạt khi đóng gói ROM'}</td></tr>
-    </table></div>
-  </div>
-  <div class="card">
     <h2>Điều khiển thiết bị</h2>
     <div class="row">
       <button class="btn g n" onclick="go('restart_vpn',{})">Khởi động lại VPN</button>
@@ -364,6 +431,66 @@ function vSys() {
       <button class="btn b n" onclick="openGuideModal()">Xem lại Hướng dẫn nhanh</button>
     </div>
   </div>`;
+}
+
+async function otaCheck() {
+  const r = await go('ota_check', {}, { reload: false, loadingText: 'Đang kiểm tra…' });
+  if (r && r.ota) {
+    S.ota = r.ota;
+    updHeader();
+    if (page === 'sys') render();
+  }
+}
+
+async function otaSetMode(autoOn) {
+  const r = await go('ota_config', { auto_update: !!autoOn }, { reload: false });
+  if (r && r.ota) {
+    S.ota = r.ota;
+    updHeader();
+    if (page === 'sys') render();
+  }
+}
+
+async function otaApply(force) {
+  const msg = force
+    ? 'Tải bản mới nhất từ máy chủ, đối chiếu tệp .bin và tiến hành cập nhật hệ thống? Thiết bị sẽ tự khởi động lại.'
+    : 'Tiến hành tải về từ máy chủ, đối chiếu tệp .bin và cập nhật hệ thống? Không rút nguồn trong lúc cập nhật!';
+  const r = await go('ota_apply', { force: !!force }, { ask: msg, reload: false, loadingText: 'Đang khởi chạy…' });
+  if (r && r.ota) {
+    S.ota = r.ota;
+    updHeader();
+    if (page === 'sys') render();
+  }
+}
+
+async function otaUpload() {
+  const trigger = LAST_CLICKED_BTN;
+  LAST_CLICKED_BTN = null;
+  const inp = $('#ota_file');
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return toast('Vui lòng chọn tệp cập nhật .bin trước', true);
+  if (!file.name.toLowerCase().endsWith('.bin')) return toast('Chỉ hỗ trợ tệp định dạng .bin', true);
+  if (!confirm(`Cập nhật hệ thống thủ công bằng tệp "${file.name}"? Thiết bị sẽ tự khởi động lại, vui lòng không rút nguồn.`)) return;
+
+  const lk = lockBtn(trigger, 'Đang tải lên…');
+  if (lk.blocked) return;
+  try {
+    const fd = new FormData();
+    fd.append('firmware', file);
+    const hdrs = { 'X-Requested-With': 'XMLHttpRequest' };
+    if (CSRF_TOK) hdrs['X-CSRF-Token'] = CSRF_TOK;
+    const res = await fetch('/api/ota_upload', { method: 'POST', headers: hdrs, body: fd });
+    const j = await res.json().catch(() => ({ ok: false, error: 'Lỗi phản hồi máy chủ' }));
+    if (j.msg || j.error) toast(j.msg || j.error, !j.ok);
+    if (j.ok) {
+      if (inp) inp.value = '';
+      await load();
+    }
+  } catch (e) {
+    toast('Lỗi khi tải tệp cập nhật lên thiết bị', true);
+  } finally {
+    lk.release();
+  }
 }
 
 // ---- Thông tin nhà phát triển & Donate ----

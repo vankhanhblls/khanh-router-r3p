@@ -8,10 +8,11 @@ from flask import Response, jsonify, request, send_file, session
 
 from core.auth import ensure_csrf, need_auth, verify_login
 from core.config import DEFAULT_LAN_IP, DEFAULT_WIFI_PASS, DEFAULT_WIFI_SSID, DIR, VERSION
-from core.integrity import get_sealed_asset, get_security_status
+from core.integrity import get_sealed_asset
 from core.shell import bad, log, uci
 from core.store import load_auth, load_proxy_data, save_proxy_data
 from core.time_sync import TIME_STATE, enforce_gmt7, format_gmt7, sync_from_browser
+from core.updater import apply_manual_uploaded_bin, get_ota_public_state
 from network.lte import get_lte_dash_cache
 from network.system_info import (
     PING,
@@ -195,7 +196,7 @@ def register_routes(app):
                 "rx_total": rx_tot,
                 "tx_total": tx_tot,
             },
-            rom_security=get_security_status(),
+            ota=get_ota_public_state(),
             wan={
                 "active_name": aw['name'],
                 "mode": pd.get('settings', {}).get('internet_mode', 'auto'),
@@ -273,6 +274,7 @@ def register_routes(app):
             vpn_uptime=vpn_uptime_sec(),
             vpn_server=_active_vpn_summary(pd),
             model=_board_model(),
+            ota=get_ota_public_state(),
             time=format_gmt7(),
             time_source=TIME_STATE['source'],
             lte_dash=get_lte_dash_cache(),
@@ -409,6 +411,14 @@ def register_routes(app):
             icmp=chk.get('icmp', -1),
             error=chk.get('error', 'Không phản hồi'),
         )
+
+    @app.route('/api/ota_upload', methods=['POST'])
+    @need_auth
+    def ota_upload():
+        f = request.files.get('firmware')
+        if not f:
+            return jsonify(bad('Vui lòng chọn tệp cập nhật .bin'))
+        return jsonify(apply_manual_uploaded_bin(f))
 
     @app.route('/api/do', methods=['POST'])
     @need_auth

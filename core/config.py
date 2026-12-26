@@ -2,11 +2,11 @@ import os
 import re
 import threading
 
-VERSION = '15.1.0'
+VERSION = '15.2.0'
 CHANGELOG = (
-    "15.1.0: Khóa chặt phương thức kết nối đầu vào (chọn Card 4G/USB sẽ tự tắt cổng dây WAN; thêm chế độ Tự động "
-    "và hiển thị đúng đường mạng đang chạy thực tế), hiển thị bảng thông tin nhà phát triển & ủng hộ 3 giây sau đăng nhập, "
-    "và nâng cấp ẩn công suất phát sóng Wi-Fi mạnh (vùng công suất cao BO, 28 dBm tối đa phần cứng, Beamforming/LDPC/STBC, kênh 5G 149) cho Xiaomi R3P & R3G."
+    "15.2.0: Thêm vòng quay xử lý & chống nhấn đúp trên toàn bộ nút bấm, ẩn mục Toàn vẹn Firmware khỏi giao diện, "
+    "bổ sung hệ thống kiểm tra & cập nhật firmware từ máy chủ (Thông báo có bản mới / Tự động / Thủ công, "
+    "tự chọn đúng bản R3P hoặc R3G, đối chiếu SHA-256 & tương thích trước khi nạp), và tăng màn hình nhà phát triển sau đăng nhập lên 5 giây."
 )
 
 DEFAULT_USER = 'admin'

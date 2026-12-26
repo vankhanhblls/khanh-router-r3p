@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b2d6b">
 <title>KHANH 4G Router</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d47a1'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='800' text-anchor='middle' fill='%23ffffff'%3EK%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/css/main.css?v=15.1.0">
+<link rel="stylesheet" href="/static/css/main.css?v=15.2.0">
 </head>
 <body>
 <div id="login">
@@ -72,6 +72,7 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           <span class="mono" id="top-clock-txt">—</span>
         </span>
+        <a class="status-pill ok" id="otapill" style="display:none;cursor:pointer" onclick="openOtaPage()">Cập nhật</a>
         <a class="status-pill warn" id="smspill" style="display:none;cursor:pointer" onclick="openSmsTab()">SMS</a>
         <span class="tb-sep"></span>
         <button class="tb-btn" onclick="openGuideModal()" title="Hướng dẫn nhanh">Hướng dẫn</button>
@@ -88,8 +89,8 @@
 <nav class="tabbar" id="tabs" aria-label="Điều hướng nhanh"></nav>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="/static/js/app.js?v=15.1.0"></script>
-<script src="/static/js/views_wan_lte.js?v=15.1.0"></script>
-<script src="/static/js/views_vpn_net.js?v=15.1.0"></script>
+<script src="/static/js/app.js?v=15.2.0"></script>
+<script src="/static/js/views_wan_lte.js?v=15.2.0"></script>
+<script src="/static/js/views_vpn_net.js?v=15.2.0"></script>
 </body>
 </html>

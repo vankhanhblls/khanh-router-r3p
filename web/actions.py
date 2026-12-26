@@ -3,6 +3,7 @@
 from core.auth import act_first_run_done, act_password
 from core.shell import good, later
 from core.time_sync import act_time_sync
+from core.updater import act_ota_apply, act_ota_check, act_ota_config
 from network.lte import (
     act_lte_conn_log,
     act_lte_ctl,
@@ -103,8 +104,11 @@ ACTIONS = {
     'lte_rotate_ip': act_lte_rotate_ip,
     'lte_modem_reboot': act_lte_modem_reboot,
     'lte_netmode': act_lte_netmode,
-    # Hệ thống gọn nhẹ (GMT+7, Mật khẩu, Hướng dẫn lần đầu, Khởi động lại)
+    # Hệ thống gọn nhẹ (GMT+7, Cập nhật từ máy chủ, Mật khẩu, Hướng dẫn lần đầu, Khởi động lại)
     'time_sync': act_time_sync,
+    'ota_check': act_ota_check,
+    'ota_config': act_ota_config,
+    'ota_apply': act_ota_apply,
     'password': act_password,
     'first_run_done': act_first_run_done,
     'restart_net': _act_restart_net,

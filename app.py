@@ -39,7 +39,7 @@ def create_app():
         SESSION_COOKIE_SAMESITE='Strict',
         SESSION_COOKIE_NAME='khos_sid',
         PERMANENT_SESSION_LIFETIME=86400 * 7,
-        MAX_CONTENT_LENGTH=2 * 1024 * 1024,
+        MAX_CONTENT_LENGTH=64 * 1024 * 1024,
     )
     register_routes(app)
     return app

@@ -25,7 +25,8 @@ const IC = {
   bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
   chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   router: '<rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/><line x1="10" y1="17.5" x2="10.01" y2="17.5"/><path d="M12 14V8"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/>',
-  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'
+  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  dl: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'
 };
 
 const CONN_MODE_OPTS = [
@@ -63,7 +64,39 @@ let CSRF_TOK = '';
 let HOME_VPN_PING = { busy: false, res: null };
 let DEV_SPLASH_TIMERS = [];
 let PENDING_DEV_SPLASH = false;
+let LAST_CLICKED_BTN = null;
+const BUSY_ACTIONS = new Set();
 let page = localStorage.kh_pg || 'home';
+
+document.addEventListener('click', ev => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+  if (b) LAST_CLICKED_BTN = b;
+}, true);
+
+function lockBtn(btn, loadingText) {
+  if (!btn || btn.nodeType !== 1) return { blocked: false, release: () => {} };
+  if (btn.dataset.busy === '1' || btn.disabled) return { blocked: true, release: () => {} };
+  const origHtml = btn.innerHTML;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  btn.classList.add('is-loading');
+  if (loadingText) {
+    btn.innerHTML = `<span class="spin" aria-hidden="true"></span><span>${esc(loadingText)}</span>`;
+  } else {
+    btn.insertAdjacentHTML('afterbegin', '<span class="spin" aria-hidden="true"></span>');
+  }
+  return {
+    blocked: false,
+    release: () => {
+      if (btn && btn.isConnected) {
+        btn.innerHTML = origHtml;
+        btn.classList.remove('is-loading');
+        delete btn.dataset.busy;
+        btn.disabled = false;
+      }
+    }
+  };
+}
 if (!PAGES.some(p => p[0] === page)) page = 'home';
 let guideShownOnce = false;
 const HIST = { cpu: [12, 18, 15, 22, 19, 16, 20, 17, 14, 18], net: [120, 260, 190, 410, 320, 480, 360, 520, 440, 390] };
@@ -125,14 +158,24 @@ async function call(u, body) {
   return j;
 }
 
-async function go(a, d = {}, { ask, reload = true } = {}) {
+async function go(a, d = {}, { ask, reload = true, btn, loadingText } = {}) {
+  const triggerBtn = btn || LAST_CLICKED_BTN;
+  LAST_CLICKED_BTN = null;
+  if (BUSY_ACTIONS.has(a)) return;
   if (ask && !confirm(ask)) return;
+  const lk = lockBtn(triggerBtn, loadingText);
+  if (lk.blocked) return;
+  BUSY_ACTIONS.add(a);
   try {
     const r = await call('/api/do', { a, ...d });
     if (r.msg || r.error) toast(r.msg || r.error, !r.ok);
     if (r.ok && reload) await load();
     return r;
-  } catch (e) {}
+  } catch (e) {
+  } finally {
+    BUSY_ACTIONS.delete(a);
+    lk.release();
+  }
 }
 
 function showLogin() {
@@ -152,7 +195,9 @@ async function checkMe() {
 async function doLogin(e) {
   e.preventDefault();
   const errEl = $('#lerr'); errEl.style.display = 'none';
-  const btn = $('#lbtn'); btn.disabled = true; btn.textContent = 'Đang đăng nhập…';
+  const btn = $('#lbtn');
+  const lk = lockBtn(btn, 'Đang đăng nhập…');
+  if (lk.blocked) return false;
   try {
     const r = await call('/api/login', { user: $('#luser').value, password: $('#lpw').value, ts: Math.floor(Date.now() / 1000) });
     if (r.ok) {
@@ -162,18 +207,18 @@ async function doLogin(e) {
       await load();
     } else { errEl.textContent = r.error || 'Sai thông tin đăng nhập'; errEl.style.display = 'block'; }
   } catch (ex) { errEl.textContent = 'Không kết nối được bộ định tuyến'; errEl.style.display = 'block'; }
-  finally { btn.disabled = false; btn.textContent = 'Đăng nhập'; }
+  finally { lk.release(); }
   return false;
 }
 
-function openDevSplash3s() {
+function openDevSplash5s() {
   clearDevSplashTimers();
   modal(`
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
-      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.1.0')}</h2>
-      <span class="tag b mono" id="dev-sp-cnt">Tự đóng sau 3s</span>
+      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.2.0')}</h2>
+      <span class="tag b mono" id="dev-sp-cnt">Tự đóng sau 5s</span>
     </div>
-    <p class="hint" style="margin:0 0 12px">Cảm ơn bạn đã sử dụng phần mềm! Nếu thấy hữu ích, hãy ủng hộ tác giả một ly cà phê để tiếp tục phát triển các bản ROM mới.</p>
+    <p class="hint" style="margin:0 0 12px">Cảm ơn bạn đã sử dụng phần mềm! Nếu thấy hữu ích, hãy ủng hộ tác giả một ly cà phê để tiếp tục phát triển các bản cập nhật mới.</p>
     <div class="tbl" style="margin-bottom:12px"><table>
       <tr><td class="mute">Nhà phát triển</td><td><b>Văn Khánh</b></td></tr>
       <tr><td class="mute">Facebook</td><td><a href="https://www.facebook.com/vankhanhdigital/" target="_blank">facebook.com/vankhanhdigital</a></td></tr>
@@ -191,9 +236,13 @@ function openDevSplash3s() {
     </div>
     <div class="dev-splash-bar"><div class="dev-splash-fill"></div></div>
   `);
-  DEV_SPLASH_TIMERS.push(setTimeout(() => { const e = $('#dev-sp-cnt'); if (e) e.textContent = 'Tự đóng sau 2s'; }, 1000));
-  DEV_SPLASH_TIMERS.push(setTimeout(() => { const e = $('#dev-sp-cnt'); if (e) e.textContent = 'Tự đóng sau 1s'; }, 2000));
-  DEV_SPLASH_TIMERS.push(setTimeout(() => closeDevSplash(), 3000));
+  [4, 3, 2, 1].forEach((sec, idx) => {
+    DEV_SPLASH_TIMERS.push(setTimeout(() => {
+      const e = $('#dev-sp-cnt');
+      if (e) e.textContent = `Tự đóng sau ${sec}s`;
+    }, (idx + 1) * 1000));
+  });
+  DEV_SPLASH_TIMERS.push(setTimeout(() => closeDevSplash(), 5000));
 }
 
 function closeDevSplash() {
@@ -227,9 +276,13 @@ function openSmsTab() {
   if (!LTE.smsBusy) lteSmsLoad();
 }
 
+function openOtaPage() {
+  setPage('sys');
+}
+
 function updHeader() {
   if (!S) return;
-  const w = S.wan || {}, ld = S.lte_dash || {};
+  const w = S.wan || {}, ld = S.lte_dash || {}, ota = S.ota || {};
   const online = !!w.up || !!ld.up;
   const hp = $('#health-pill');
   if (hp) {
@@ -238,6 +291,19 @@ function updHeader() {
   }
   const ct = $('#top-clock-txt');
   if (ct && S.time) ct.textContent = (S.time.now || '').replace(' · ', '  ').replace(' (GMT+7)', '');
+
+  const op = $('#otapill');
+  if (op) {
+    if (ota.has_update && ota.latest_ver) {
+      op.style.display = 'inline-flex';
+      op.innerHTML = `${ico('dl', 13)} Có bản mới v${esc(ota.latest_ver)}`;
+    } else if (ota.busy && (ota.status === 'downloading' || ota.status === 'verifying' || ota.status === 'flashing')) {
+      op.style.display = 'inline-flex';
+      op.innerHTML = `<span class="spin" aria-hidden="true"></span> Đang cập nhật…`;
+    } else {
+      op.style.display = 'none';
+    }
+  }
 
   const sp = $('#smspill');
   if (sp) {
@@ -293,7 +359,7 @@ async function load() {
   render();
   if (PENDING_DEV_SPLASH) {
     PENDING_DEV_SPLASH = false;
-    openDevSplash3s();
+    openDevSplash5s();
   } else if (!S.first_run_done && !guideShownOnce) {
     guideShownOnce = true;
     openGuideModal();
@@ -404,7 +470,7 @@ function vHome() {
   const wanDev = rt.wan_dev || w.dev || (using4g ? 'wwan0' : 'eth0');
   const wanPing = (rt.ping != null ? rt.ping : w.ping);
   const wanPingTxt = (wanPing != null && wanPing >= 0) ? (wanPing + ' ms') : '—';
-  const romSec = S.rom_security || {};
+  const ota = S.ota || {};
 
   const devs = S.clients || [];
   const devCount = rt.clients != null ? rt.clients : devs.length;
@@ -440,6 +506,10 @@ function vHome() {
     </div>`;
 
   return `
+  ${ota.has_update && ota.latest_ver ? `<div class="note ok" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <span><b>Có bản cập nhật hệ thống mới v${esc(ota.latest_ver)}</b> từ máy chủ (phiên bản hiện tại: v${esc(S.ver || '')}).</span>
+    <button class="btn s ok n" onclick="openOtaPage()">${ico('dl', 13)} Mở cập nhật hệ thống</button>
+  </div>` : ''}
   <!-- HERO BLUE BANNER: ĐẦU VÀO INTERNET (COMBOBOX) + VPN (TEST PING NGAY TẠI ĐÂY) -->
   <section class="hero">
     <div class="hero-col">
@@ -512,7 +582,6 @@ function vHome() {
       <h2><span class="ch-ic">${ico('activity', 18)} Sơ đồ trực quan giao diện mạng (Realtime)</span></h2>
       <div class="topo-meta">
         <span class="tag b mono" id="tp-iface-tag">${esc(wanDev)} · ${esc(online ? actualLabel : (CONN_MODE_SHORT[curMode] || curMode))}</span>
-        ${romSec.sealed ? `<span class="tag g">ROM đã ký số RSA-2048</span>` : ''}
         <span class="live-badge"><span class="live-pulse"></span>Thời gian thực</span>
       </div>
     </div>
@@ -672,9 +741,12 @@ async function changeHomeWanMode(mode) {
 
 async function testHomeVpnPing() {
   if (HOME_VPN_PING.busy) return;
+  const trigger = LAST_CLICKED_BTN;
+  LAST_CLICKED_BTN = null;
   HOME_VPN_PING.busy = true;
   const btn = $('#h-vpn-ping-btn');
-  if (btn) { btn.disabled = true; btn.innerHTML = `${ico('activity', 15)} Đang đo ping…`; }
+  const lk = lockBtn(btn || trigger, 'Đang đo ping…');
+  if (btn && trigger && trigger !== btn) trigger.disabled = true;
   const box = $('#h-vpn-ping-box');
   if (box) box.outerHTML = renderHomePingBox(null);
   try {
@@ -694,9 +766,9 @@ async function testHomeVpnPing() {
     HOME_VPN_PING.res = { ok: false, error: 'Lỗi kết nối khi đo ping VPN' };
   } finally {
     HOME_VPN_PING.busy = false;
+    lk.release();
+    if (trigger && trigger !== btn && trigger.isConnected) trigger.disabled = false;
     if (page === 'home') {
-      const b2 = $('#h-vpn-ping-btn');
-      if (b2) { b2.disabled = false; b2.innerHTML = `${ico('activity', 15)} Test Ping VPN`; }
       const bx = $('#h-vpn-ping-box');
       if (bx) bx.outerHTML = renderHomePingBox(null);
     }
@@ -717,6 +789,7 @@ async function pollRealtime() {
     S.vpn_running = r.vpn_running;
     S.vpn_uptime = r.vpn_uptime;
     if (r.vpn_server) S.vpn_server = r.vpn_server;
+    if (r.ota) S.ota = r.ota;
     if (S.wan) {
       S.wan.up = r.wan_up;
       S.wan.active_name = r.wan_name;
@@ -765,6 +838,9 @@ async function pollRealtime() {
       const nv = $('#tp-n-vpn'); if (nv) nv.className = 'tp-node ' + (r.vpn_running ? 'vpn-on' : 'bypass');
 
       drawHomeCharts();
+    } else if (page === 'sys' && r.ota) {
+      const ob = $('#ota-status-wrap');
+      if (ob && typeof renderOtaStatusHTML === 'function') ob.innerHTML = renderOtaStatusHTML(r.ota);
     }
   } catch (e) {}
 }

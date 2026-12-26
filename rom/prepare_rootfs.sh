@@ -91,9 +91,17 @@ EOF
 chmod 755 "$OUT_DIR/etc/init.d/khanh-router"
 ln -sf "../init.d/khanh-router" "$OUT_DIR/etc/rc.d/S99khanh-router"
 
-# 5. Kho mở rộng cài gói SMS nếu cần bổ sung sau này
+# 5. Kho mở rộng cài gói SMS & cấu hình giữ dữ liệu người dùng khi cập nhật OTA (sysupgrade)
 cat << 'EOF' > "$OUT_DIR/etc/opkg/customfeeds.conf"
 src/gz eko1 https://dl.eko.one.pl/openwrt-21.02/packages/mipsel_24kc/eko1
+EOF
+
+cat << 'EOF' > "$OUT_DIR/etc/sysupgrade.conf"
+/root/router_ui/proxy_data.json
+/root/router_ui/auth.json
+/root/router_ui/lte.json
+/root/router_ui/sms_sent.json
+/root/router_ui/ota.json
 EOF
 
 # 6. Banner KHANH OS

@@ -435,9 +435,19 @@ function lteWatchConn(maxSec = 30) {
   LTE.connWatch = setInterval(tick, 2000);
 }
 
-async function lteScan() { const r = await call('/api/do', { a: 'lte_scan' }).catch(() => null); if (r && r.ok) { LTE.scan = r; if (page === 'wan') render(); } }
+async function lteScan() {
+  const lk = lockBtn(LAST_CLICKED_BTN, 'Đang quét…'); LAST_CLICKED_BTN = null;
+  if (lk.blocked) return;
+  try { const r = await call('/api/do', { a: 'lte_scan' }).catch(() => null); if (r && r.ok) { LTE.scan = r; if (page === 'wan') render(); } }
+  finally { lk.release(); }
+}
 async function lteStatus() { const r = await call('/api/do', { a: 'lte_status' }).catch(() => null); if (r && r.ok) { LTE.st = r.st; LTE.cfg = r.cfg; const e = $('#lte-st'); if (e) e.innerHTML = lteStHTML(); } }
-async function lteRefreshAll() { toast('Đang cập nhật thông tin 4G…'); await Promise.all([lteStatus(), lteScan()]); if (page === 'wan') render(); }
+async function lteRefreshAll() {
+  const lk = lockBtn(LAST_CLICKED_BTN, 'Đang làm mới…'); LAST_CLICKED_BTN = null;
+  if (lk.blocked) return;
+  try { toast('Đang cập nhật thông tin 4G…'); await Promise.all([lteStatus(), lteScan()]); if (page === 'wan') render(); }
+  finally { lk.release(); }
+}
 async function lteInit() {
   lteModeChg();
   if (!LTE.loaded) { LTE.loaded = true; await Promise.all([lteStatus(), lteScan()]); if (page === 'wan') render(); }
@@ -455,16 +465,21 @@ async function lteCtl(op) {
 async function lteRemove() { if (!confirm('Xóa cấu hình 4G?')) return; await go('lte_ctl', { op: 'remove' }, { reload: false }); LTE.cfg = null; LTE.st = null; LTE.loaded = false; render(); }
 async function lteInstall(kind) { const r = await go('lte_install', { kind }, { reload: false }); if (r && r.ok) setTimeout(lteScan, 8000); }
 async function lteSmsLoad() {
+  if (LTE.smsBusy) return;
+  const lk = lockBtn(LAST_CLICKED_BTN, 'Đang tải…'); LAST_CLICKED_BTN = null;
   LTE.smsBusy = true; LTE.smsErr = ''; if (page === 'wan') render();
-  const r = await call('/api/do', { a: 'lte_sms_list' }).catch(() => null);
-  if (r && r.ok) { LTE.sms = r.messages || []; LTE.sent = r.sent || []; LTE.smsStorage = r.storage || null; }
-  else { LTE.sms = []; LTE.sent = (r && r.sent) || LTE.sent || []; LTE.smsErr = (r && r.error) || 'Không đọc được SMS'; }
-  LTE.smsBusy = false; if (page === 'wan') render();
+  try {
+    const r = await call('/api/do', { a: 'lte_sms_list' }).catch(() => null);
+    if (r && r.ok) { LTE.sms = r.messages || []; LTE.sent = r.sent || []; LTE.smsStorage = r.storage || null; }
+    else { LTE.sms = []; LTE.sent = (r && r.sent) || LTE.sent || []; LTE.smsErr = (r && r.error) || 'Không đọc được SMS'; }
+  } finally {
+    LTE.smsBusy = false; lk.release(); if (page === 'wan') render();
+  }
 }
 async function lteSmsSend() {
   const phone = val('sms_to'), text = val('sms_txt');
   if (!phone || !text) return toast('Nhập đủ số điện thoại và nội dung', true);
-  const r = await go('lte_sms_send', { phone, text }, { reload: false });
+  const r = await go('lte_sms_send', { phone, text }, { reload: false, loadingText: 'Đang gửi…' });
   if (r && r.ok) {
     if ($('#sms_txt')) $('#sms_txt').value = '';
     LTE.smsBox = 'sent';
@@ -473,10 +488,28 @@ async function lteSmsSend() {
 }
 async function lteSmsDel(index, storage = '') { const r = await go('lte_sms_del', { index, storage }, { ask: index === 'all' ? 'Xóa toàn bộ tin nhắn đến?' : 'Xóa tin nhắn này?', reload: false }); if (r && r.ok) lteSmsLoad(); }
 async function lteSmsSentDel(id) { const r = await go('lte_sms_sent_del', { id }, { ask: id === 'all' ? 'Xóa toàn bộ hộp thư đi?' : 'Xóa tin nhắn này khỏi hộp thư đi?', reload: false }); if (r && r.ok) lteSmsLoad(); }
-async function lteDiag() { LTE.diagBusy = true; render(); const r = await call('/api/do', { a: 'lte_diag' }).catch(() => null); LTE.diagBusy = false; if (r && r.ok) LTE.diag = r; render(); }
+async function lteDiag() {
+  if (LTE.diagBusy) return;
+  const lk = lockBtn(LAST_CLICKED_BTN, 'Đang kiểm tra…'); LAST_CLICKED_BTN = null;
+  LTE.diagBusy = true; render();
+  try { const r = await call('/api/do', { a: 'lte_diag' }).catch(() => null); if (r && r.ok) LTE.diag = r; }
+  finally { LTE.diagBusy = false; lk.release(); render(); }
+}
 async function lteFixConn() { const r = await go('lte_fix_conn', {}, { reload: false }); if (r && r.ok) lteWatchConn(26); }
 async function lteFixSms() { const r = await go('lte_fix_sms', {}, { reload: false }); if (r && r.ok) setTimeout(lteSmsLoad, 3500); }
-async function lteUssd() { const code = val('ussd_code'); if (!code) return; LTE.ussdBusy = true; render(); const r = await call('/api/do', { a: 'lte_ussd', code }).catch(() => null); LTE.ussdBusy = false; LTE.ussdOut = (r && r.ok) ? (r.out || '(trống)') : ''; if (!r || !r.ok) toast((r && r.error) || 'Lỗi USSD', true); render(); }
+async function lteUssd() {
+  if (LTE.ussdBusy) return;
+  const code = val('ussd_code'); if (!code) return;
+  const lk = lockBtn(LAST_CLICKED_BTN, 'Đang gửi…'); LAST_CLICKED_BTN = null;
+  LTE.ussdBusy = true; render();
+  try {
+    const r = await call('/api/do', { a: 'lte_ussd', code }).catch(() => null);
+    LTE.ussdOut = (r && r.ok) ? (r.out || '(trống)') : '';
+    if (!r || !r.ok) toast((r && r.error) || 'Lỗi USSD', true);
+  } finally {
+    LTE.ussdBusy = false; lk.release(); render();
+  }
+}
 async function lteRotateIp() { const r = await go('lte_rotate_ip', {}, { reload: false }); if (r && r.ok) { setTimeout(lteStatus, 5000); setTimeout(lteStatus, 13000); } }
 async function lteModemReboot() { const r = await go('lte_modem_reboot', {}, { ask: 'Khởi động lại Modem 4G?', reload: false }); if (r && r.ok) setTimeout(lteRefreshAll, 14000); }
 async function lteNetMode(mode) { const r = await go('lte_netmode', { mode }, { reload: false }); if (r && r.ok) setTimeout(lteStatus, 4500); }

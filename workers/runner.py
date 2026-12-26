@@ -7,6 +7,7 @@ from core.config import APPLY_LOCK
 from core.integrity import verify_runtime_integrity
 from core.shell import log, run_cmd
 from core.time_sync import TIME_STATE, auto_sync_time, enforce_gmt7
+from core.updater import ota_background_tick
 from network.lte import lte_dash_refresh, lte_failover_tick, patch_openwrt_mbim_pin2
 from network.system_info import PING, wan_devs
 from proxy.dns_proxy import dns_worker
@@ -24,6 +25,8 @@ def time_sync_worker():
     enforce_gmt7()
     time.sleep(3)
     last_sub_chk = 0.0
+    last_ota_chk = 0.0
+    boot_t = time.time()
     while True:
         try:
             enforce_gmt7()
@@ -33,6 +36,10 @@ def time_sync_worker():
                 ok, delta, _ = auto_sync_time(force=True)
                 if ok and delta > 30:
                     threading.Thread(target=lambda: apply_all(force=False), daemon=True).start()
+            # Kiểm tra bản cập nhật hệ thống từ máy chủ sau khởi động 90s và định kỳ mỗi 2 giờ
+            if (now - boot_t >= 90) and (last_ota_chk == 0.0 or (now - last_ota_chk >= 7200)):
+                last_ota_chk = now
+                threading.Thread(target=ota_background_tick, daemon=True).start()
             # Cập nhật Link Sub VPN tự động mỗi 24h (kiểm tra mỗi 1 giờ)
             if now - last_sub_chk >= 3600:
                 last_sub_chk = now
