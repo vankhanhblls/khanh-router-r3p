@@ -4,6 +4,7 @@ import threading
 import time
 
 from core.config import APPLY_LOCK
+from core.integrity import verify_runtime_integrity
 from core.shell import log, run_cmd
 from core.time_sync import TIME_STATE, auto_sync_time, enforce_gmt7
 from network.lte import lte_dash_refresh, lte_failover_tick, patch_openwrt_mbim_pin2
@@ -80,9 +81,14 @@ def lte_monitor_worker():
 def guard_worker():
     """Giám sát WAN ping nhẹ & tự khôi phục luật VPN (chu kỳ 45s giảm tối đa fork trên MIPS)."""
     last_wd = ''
+    tick = 0
     while True:
         time.sleep(45)
         try:
+            # Tái kiểm tra toàn vẹn chữ ký số ROM định kỳ chống chỉnh sửa nóng khi đang chạy
+            if tick % 4 == 0:
+                verify_runtime_integrity(strict=True)
+            tick += 1
             direct_ok = wan_direct_healthy(force=True)
             PING['ms'] = EGRESS_STATE['wan_ms'] if direct_ok else -1
             PING['t'] = time.time()

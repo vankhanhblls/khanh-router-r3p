@@ -581,9 +581,17 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
         if kind != 'wifi':
             nat_rules.append(f"{m_expr} -p udp --dport 53 -j REDIRECT --to-ports 5353")
 
-    # Loại trừ mạng nội bộ & direct rules cho TCP
+    # Loại trừ mạng nội bộ, IP máy chủ VPN đang chạy (tránh vòng lặp/chặn ping máy chủ VPN) & direct rules cho TCP
+    active_proxy_ips = set()
+    pmap_fw = {p['id']: p for p in data.get('proxies', [])}
+    for pid in ready_pids:
+        pip = str((pmap_fw.get(pid) or {}).get('ip', '')).strip()
+        if IP_RE.match(pip):
+            active_proxy_ips.add(pip)
     for n in PRIVATE_NETS:
         nat_rules.append(f"-d {n} -j RETURN")
+    for pip in sorted(active_proxy_ips):
+        nat_rules.append(f"-d {pip} -j RETURN")
     for n in dips:
         nat_rules.append(f"-d {n} -j RETURN")
     if dp:
@@ -617,7 +625,7 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
             for pr in (('tcp', 'udp') if pf['proto'] == 'both' else (pf['proto'],)):
                 fwd_rules.append(f"-s {pf['ip']} -p {pr} --sport {pf['port']} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN")
 
-    for n in PRIVATE_NETS + tuple(dips):
+    for n in PRIVATE_NETS + tuple(sorted(active_proxy_ips)) + tuple(dips):
         fwd_rules.append(f"-d {n} -j RETURN")
     if dp:
         for pr in ('tcp', 'udp'):

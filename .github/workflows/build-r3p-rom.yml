@@ -1,4 +1,4 @@
-name: Build KHANH OS Lite ROM (Xiaomi R3P)
+name: Build KHANH OS Lite ROM (Xiaomi R3P & R3G)
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ permissions:
   contents: write
 
 jobs:
-  build-r3p:
+  build-roms:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout KHANH OS
@@ -34,18 +34,22 @@ jobs:
       - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xz-utils zstd curl wget file gawk unzip rsync python3-pip
+          sudo apt-get install -y xz-utils zstd curl wget file gawk unzip rsync python3-pip python3-flask openssl
+
+      - name: Run unit tests & ROM integrity verification before build
+        run: |
+          python3 -m unittest discover -s tests -v
 
       - name: Read version
         id: meta
         run: |
           VER=$(sed -n "s/^VERSION = '\([^']*\)'.*/\1/p" core/config.py | head -n1)
-          VER="${VER:-12.0.0}"
+          VER="${VER:-15.0.0}"
           TAG="${{ github.event.inputs.release_tag }}"
-          [ -z "$TAG" ] && TAG="v${VER}-r3p"
+          [ -z "$TAG" ] && TAG="v${VER}-r3p-r3g"
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Building KHANH OS Lite v$VER (tag: $TAG)"
+          echo "Building KHANH OS Lite v$VER for Xiaomi R3P & R3G (tag: $TAG)"
 
       - name: Download ImageBuilder (ramips/mt7621)
         run: |
@@ -72,15 +76,15 @@ jobs:
             fi
           done
 
-      - name: Prepare KHANH OS Lite rootfs overlay
+      - name: Build & verify encrypted signed ROM for Xiaomi R3P
+        env:
+          ROM_SIGNING_PRIVATE_KEY: ${{ secrets.ROM_SIGNING_PRIVATE_KEY }}
         run: |
-          bash rom/prepare_rootfs.sh "$PWD" "$PWD/ib/files" "3.9"
+          KEY_DIR="$PWD/.rom_keys"
+          mkdir -p "$KEY_DIR"
+          bash rom/prepare_rootfs.sh "$PWD" "$PWD/ib/files" "3.9" "r3p" "$KEY_DIR"
 
-      - name: Build ultra-lightweight Xiaomi R3P ROM & verify binaries
-        run: |
           cd ib
-          # Chỉ tích hợp đúng các gói cốt lõi cho 4G/USB 4G, VPN (xray), Wi-Fi, LAN & WAN (DHCP/PPPoE)
-          # Gỡ bỏ hoàn toàn Tailscale, LuCI, uhttpd, usb-modeswitch, ipset, tproxy để ROM nhẹ nhất!
           CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra ip6tables-extra kmod-ip6tables-extra ip-full iw xray-core"
           LTE_PKGS="kmod-usb-core kmod-usb2 kmod-usb3 usbutils kmod-usb-net kmod-usb-net-cdc-mbim umbim kmod-usb-net-qmi-wwan uqmi kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-huawei-cdc-ncm kmod-usb-serial kmod-usb-serial-option kmod-usb-serial-wwan comgt comgt-ncm"
           REMOVE_PKGS="-luci -luci-ssl -uhttpd -uhttpd-mod-ubus -usb-modeswitch"
@@ -97,7 +101,7 @@ jobs:
             EXTRA_IMAGE_NAME="khanh-lite"
 
           ROOTFS=$(ls -d build_dir/target-*/root-ramips | head -n1)
-          echo "=== VERIFYING ROOTFS: $ROOTFS ==="
+          echo "=== VERIFYING R3P SEALED ROOTFS: $ROOTFS ==="
           for req in \
             usr/bin/python3 \
             usr/bin/curl \
@@ -107,6 +111,9 @@ jobs:
             sbin/uqmi \
             etc/TZ \
             root/router_ui/app.py \
+            root/router_ui/khanh_os.pkg \
+            root/router_ui/rom.manifest \
+            root/router_ui/rom.sig \
             etc/init.d/khanh-router \
             etc/rc.d/S99khanh-router \
             usr/lib/python3.9/site-packages/flask \
@@ -114,16 +121,18 @@ jobs:
             usr/lib/python3.9/site-packages/blinker/__init__.py
           do
             if [ ! -e "$ROOTFS/$req" ]; then
-              echo "::error::THIẾU THÀNH PHẦN BẮT BUỘC TRONG ROM: $req"
+              echo "::error::[R3P] THIẾU THÀNH PHẦN BẮT BUỘC TRONG ROM: $req"
               exit 1
             fi
             echo "  [OK] $req"
           done
-          if [ -e "$ROOTFS/sbin/usbmode" ] || [ -e "$ROOTFS/usr/sbin/uhttpd" ] || [ -e "$ROOTFS/usr/sbin/tailscale" ]; then
-            echo "::error::PHÁT HIỆN GÓI THỪA/CẤM VẪN CÒN TRONG ROM!"
-            exit 1
-          fi
-          echo "=== ALL REQUIRED COMPONENTS VERIFIED INSIDE ULTRA-LITE ROM! ==="
+          for forbidden in sbin/usbmode usr/sbin/uhttpd usr/sbin/tailscale root/router_ui/core root/router_ui/proxy root/router_ui/web root/router_ui/templates root/router_ui/static; do
+            if [ -e "$ROOTFS/$forbidden" ]; then
+              echo "::error::[R3P] PHÁT HIỆN GÓI THỪA HOẶC MÃ NGUỒN CHƯA MÃ HÓA: $forbidden"
+              exit 1
+            fi
+          done
+          echo "=== R3P SEALED ROOTFS VERIFIED 100%! ==="
 
       - name: Package BreedWeb & Sysupgrade images for Xiaomi R3P
         run: |
@@ -148,29 +157,133 @@ jobs:
               h0 = f.read(4)
               f.seek(0x400000); h1 = f.read(4)
               f.seek(0x800000); hu = f.read(4)
-          print(f"Verify {p}: @0x0={h0.hex()} @0x400000={h1.hex()} @0x800000={hu!r}")
+          print(f"Verify R3P {p}: @0x0={h0.hex()} @0x400000={h1.hex()} @0x800000={hu!r}")
           assert h0 == b'\x27\x05\x19\x56', f'Bad kernel0 magic: {h0.hex()}'
           assert h1 == b'\x27\x05\x19\x56', f'Bad kernel1 magic: {h1.hex()}'
           assert hu == b'UBI#', f'Bad UBI magic at +8MB: {hu!r}'
-          print("BREED-FACTORY.BIN VERIFIED 100% BYTE-EXACT!")
+          print("R3P BREED-FACTORY.BIN VERIFIED 100% BYTE-EXACT!")
           PYEOF
 
           cp -f "$SYSUP" "$OUT/khanh-router-r3p-v${VER}-sysupgrade.bin"
+
+      - name: Build & verify encrypted signed ROM for Xiaomi R3G
+        env:
+          ROM_SIGNING_PRIVATE_KEY: ${{ secrets.ROM_SIGNING_PRIVATE_KEY }}
+        run: |
+          KEY_DIR="$PWD/.rom_keys"
+          bash rom/prepare_rootfs.sh "$PWD" "$PWD/ib/files" "3.9" "r3g" "$KEY_DIR"
+
+          cd ib
+          CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra ip6tables-extra kmod-ip6tables-extra ip-full iw xray-core"
+          LTE_PKGS="kmod-usb-core kmod-usb2 kmod-usb3 usbutils kmod-usb-net kmod-usb-net-cdc-mbim umbim kmod-usb-net-qmi-wwan uqmi kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-huawei-cdc-ncm kmod-usb-serial kmod-usb-serial-option kmod-usb-serial-wwan comgt comgt-ncm"
+          REMOVE_PKGS="-luci -luci-ssl -uhttpd -uhttpd-mod-ubus -usb-modeswitch"
+
+          FINAL_PKGS="$CORE_PKGS $LTE_PKGS"
+          if ls packages/sms-tool*.ipk >/dev/null 2>&1; then
+            FINAL_PKGS="$FINAL_PKGS sms-tool"
+          fi
+
+          make image \
+            PROFILE="xiaomi_mi-router-3g" \
+            PACKAGES="$FINAL_PKGS $REMOVE_PKGS" \
+            FILES="files" \
+            EXTRA_IMAGE_NAME="khanh-lite"
+
+          ROOTFS=$(ls -d build_dir/target-*/root-ramips | head -n1)
+          echo "=== VERIFYING R3G SEALED ROOTFS: $ROOTFS ==="
+          for req in \
+            usr/bin/python3 \
+            usr/bin/curl \
+            usr/bin/xray \
+            usr/sbin/iw \
+            sbin/umbim \
+            sbin/uqmi \
+            etc/TZ \
+            root/router_ui/app.py \
+            root/router_ui/khanh_os.pkg \
+            root/router_ui/rom.manifest \
+            root/router_ui/rom.sig \
+            etc/init.d/khanh-router \
+            etc/rc.d/S99khanh-router \
+            usr/lib/python3.9/site-packages/flask \
+            usr/lib/python3.9/site-packages/waitress/__init__.py \
+            usr/lib/python3.9/site-packages/blinker/__init__.py
+          do
+            if [ ! -e "$ROOTFS/$req" ]; then
+              echo "::error::[R3G] THIẾU THÀNH PHẦN BẮT BUỘC TRONG ROM: $req"
+              exit 1
+            fi
+            echo "  [OK] $req"
+          done
+          for forbidden in sbin/usbmode usr/sbin/uhttpd usr/sbin/tailscale root/router_ui/core root/router_ui/proxy root/router_ui/web root/router_ui/templates root/router_ui/static; do
+            if [ -e "$ROOTFS/$forbidden" ]; then
+              echo "::error::[R3G] PHÁT HIỆN GÓI THỪA HOẶC MÃ NGUỒN CHƯA MÃ HÓA: $forbidden"
+              exit 1
+            fi
+          done
+          echo "=== R3G SEALED ROOTFS VERIFIED 100%! ==="
+
+      - name: Package BreedWeb & Sysupgrade images for Xiaomi R3G
+        run: |
+          VER="${{ steps.meta.outputs.ver }}"
+          OUT="$PWD/dist"
+          mkdir -p "$OUT"
+          IMG_DIR="$PWD/ib/bin/targets/ramips/mt7621"
+          ls -lh "$IMG_DIR"
+
+          KERNEL1=$(ls "$IMG_DIR"/*xiaomi_mi-router-3g*kernel1.bin | head -n1)
+          ROOTFS0=$(ls "$IMG_DIR"/*xiaomi_mi-router-3g*rootfs0.bin | head -n1)
+          SYSUP=$(ls "$IMG_DIR"/*xiaomi_mi-router-3g*sysupgrade.bin | head -n1)
+
+          cp -f "$KERNEL1" "$OUT/khanh-router-r3g-v${VER}-breed-kernel1.bin"
+          cp -f "$ROOTFS0" "$OUT/khanh-router-r3g-v${VER}-breed-rootfs0.bin"
+          cp -f "$SYSUP" "$OUT/khanh-router-r3g-v${VER}-sysupgrade.bin"
+
+          # Ghép bản 1-file BreedWeb chuẩn layout Xiaomi R3G (0x200000 kernel0 4MB + 0x600000 kernel1 4MB + 0xA00000 UBI)
+          python3 - "$KERNEL1" "$ROOTFS0" "$OUT/khanh-router-r3g-v${VER}-breed-factory.bin" << 'PYEOF'
+          import sys
+          k_path, r_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          k = open(k_path, 'rb').read()
+          r = open(r_path, 'rb').read()
+          assert len(k) <= 0x400000, f'kernel1 quá 4MB: {len(k)}'
+          k_pad = k + (b'\xff' * (0x400000 - len(k)))
+          with open(out_path, 'wb') as f:
+              f.write(k_pad)
+              f.write(k_pad)
+              f.write(r)
+          with open(out_path, 'rb') as f:
+              h0 = f.read(4)
+              f.seek(0x400000); h1 = f.read(4)
+              f.seek(0x800000); hu = f.read(4)
+          print(f"Verify R3G {out_path}: @0x0={h0.hex()} @0x400000={h1.hex()} @0x800000={hu!r}")
+          assert h0 == b'\x27\x05\x19\x56', f'Bad kernel0 magic: {h0.hex()}'
+          assert h1 == b'\x27\x05\x19\x56', f'Bad kernel1 magic: {h1.hex()}'
+          assert hu == b'UBI#', f'Bad UBI magic at +8MB: {hu!r}'
+          print("R3G BREED-FACTORY.BIN VERIFIED 100% BYTE-EXACT!")
+          PYEOF
+
+      - name: Sign all ROM binaries (RSA-2048) & generate SHA256SUMS
+        run: |
+          OUT="$PWD/dist"
+          KEY_DIR="$PWD/.rom_keys"
+          python3 rom/seal_rom.py --key-dir "$KEY_DIR" --sign-bin "$OUT"/*.bin
+          cp -f "$KEY_DIR/rom-signing-public.pem" "$OUT/rom-signing-public.pem"
           cp -f rom/HUONG_DAN_UP_BREEDWEB.md "$OUT/HUONG_DAN_UP_BREEDWEB.md"
+          rm -rf "$KEY_DIR"
           (cd "$OUT" && sha256sum *.bin > SHA256SUMS.txt)
           ls -lh "$OUT"
 
       - name: Upload ROM Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: khanh-os-lite-r3p-v${{ steps.meta.outputs.ver }}
+          name: khanh-os-lite-r3p-r3g-v${{ steps.meta.outputs.ver }}
           path: dist/*
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "KHANH OS Lite v${{ steps.meta.outputs.ver }} — Xiaomi R3P (4G & VPN)"
+          name: "KHANH OS Lite v${{ steps.meta.outputs.ver }} — Xiaomi R3P & R3G (4G, VPN, Signed & Encrypted)"
           body_path: rom/HUONG_DAN_UP_BREEDWEB.md
           files: dist/*
         env:

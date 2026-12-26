@@ -52,10 +52,20 @@ VERIFY_URLS = (
     'http://cp.cloudflare.com/generate_204',
 )
 IP_CHECK_ENDPOINTS = (
+    ('cf-trace', 'http://www.cloudflare.com/cdn-cgi/trace'),
     ('ip-api', 'http://ip-api.com/json/'),
     ('ipwho', 'https://ipwho.is/'),
     ('ipinfo', 'https://ipinfo.io/json'),
+    ('ipify', 'http://api.ipify.org?format=json'),
 )
+
+_CC_NAMES = {
+    'VN': 'Vietnam', 'SG': 'Singapore', 'JP': 'Japan', 'KR': 'South Korea',
+    'HK': 'Hong Kong', 'TW': 'Taiwan', 'US': 'United States', 'GB': 'United Kingdom',
+    'DE': 'Germany', 'NL': 'Netherlands', 'FR': 'France', 'AU': 'Australia',
+    'TH': 'Thailand', 'ID': 'Indonesia', 'MY': 'Malaysia', 'IN': 'India',
+    'CA': 'Canada', 'RU': 'Russia',
+}
 
 
 def wan_direct_healthy(force=False, ttl=20.0):
@@ -506,9 +516,15 @@ def _measure_edge_rtt_ms(args):
     """Đo độ trễ thực (Real Delay giống v2rayNG / Shadowrocket) tới edge gần nhất (generate_204)
     bằng `time_starttransfer` của curl — loại bỏ thời gian khởi chạy tiến trình trên CPU MIPS và
     không bị đội ping do máy chủ ip-api.com ở châu Âu/Mỹ!
+    Hỗ trợ cả HTTP lẫn HTTPS (cho proxy chỉ mở CONNECT).
     """
-    for u in ('http://cp.cloudflare.com/generate_204', 'http://www.gstatic.com/generate_204'):
-        out = run(['curl', '-s', '-o', '/dev/null', '-m', '5', '-w', '%{http_code} %{time_starttransfer}', *args, u], 8)
+    probes = (
+        ['http://cp.cloudflare.com/generate_204'],
+        ['http://www.gstatic.com/generate_204'],
+        ['-k', 'https://cp.cloudflare.com/generate_204'],
+    )
+    for pr in probes:
+        out = run(['curl', '-s', '-o', '/dev/null', '-m', '6', '-w', '%{http_code} %{time_starttransfer}', *args, *pr], 9)
         parts = out.strip().split()
         if len(parts) >= 2 and parts[0].isdigit() and 200 <= int(parts[0]) < 400:
             try:
@@ -521,16 +537,38 @@ def _measure_edge_rtt_ms(args):
 
 
 def _probe_ip_over_curl_args(args):
-    """Gọi lần lượt các nguồn kiểm tra IP (ip-api -> ipwho -> ipinfo), đo ping thật (generate_204) + EDNS."""
+    """Gọi lần lượt các nguồn kiểm tra IP (Cloudflare Trace -> ip-api -> ipwho -> ipinfo -> ipify),
+    đo ping thật (generate_204) + EDNS.
+    Ngay cả khi mọi API địa lý bị giới hạn tốc độ (429), nếu generate_204 thông vẫn xác nhận VPN Live!
+    """
     import secrets
 
     info = {}
     fallback_ping = 0
     dns_ip, dns_geo = '', ''
+
+    # 1. Đo ping thực tới edge trước (nhanh, không bao giờ bị rate-limit)
+    edge_ms = _measure_edge_rtt_ms(args)
+
+    # 2. Lấy IP thoát & Quốc gia
     for kind, url in IP_CHECK_ENDPOINTS:
         t0 = time.time()
-        res = run(['curl', '-s', '-L', '-m', '7', *args, url], 12)
+        extra = ['-k'] if url.startswith('https://') else []
+        res = run(['curl', '-s', '-L', '-m', '6', *extra, *args, url], 10)
         fallback_ping = int((time.time() - t0) * 1000)
+        if not res:
+            continue
+        if kind == 'cf-trace':
+            kv = {}
+            for ln in res.splitlines():
+                if '=' in ln:
+                    k, v = ln.split('=', 1)
+                    kv[k.strip()] = v.strip()
+            if kv.get('ip'):
+                loc = kv.get('loc', '').upper()
+                info = {"ip": kv['ip'], "country": _CC_NAMES.get(loc, loc or 'N/A')}
+                break
+            continue
         try:
             j = json.loads(res)
         except Exception:
@@ -544,18 +582,26 @@ def _probe_ip_over_curl_args(args):
             info = {"ip": j.get('ip', ''), "country": j.get('country', 'N/A')}
             break
         if kind == 'ipinfo' and j.get('ip'):
-            info = {"ip": j.get('ip', ''), "country": j.get('country', 'N/A')}
+            cc = str(j.get('country', '')).upper()
+            info = {"ip": j.get('ip', ''), "country": _CC_NAMES.get(cc, cc or 'N/A')}
+            break
+        if kind == 'ipify' and j.get('ip'):
+            info = {"ip": j.get('ip', ''), "country": 'Online'}
             break
 
-    ping = fallback_ping
-    if info.get('ip'):
-        # Đo ping thực tới edge Cloudflare/Google giống app điện thoại (hạ sai số +200..400ms do ip-api.com & fork MIPS)
+    # Nếu chưa đo được edge_ms ở bước 1 nhưng IP API thành công -> thử đo lại edge_ms
+    if edge_ms <= 0 and info.get('ip'):
         edge_ms = _measure_edge_rtt_ms(args)
-        if edge_ms > 0:
-            ping = edge_ms
+
+    # Nếu IP API bị chặn/429 nhưng edge_ms > 0 -> đường hầm VPN vẫn THÔNG thực sự!
+    if not info.get('ip') and edge_ms > 0:
+        info = {"ip": "", "country": "Online", "tunnel_ok": True}
+
+    ping = edge_ms if edge_ms > 0 else fallback_ping
+    if info.get('ip') or info.get('tunnel_ok'):
         try:
             dj = json.loads(
-                run(['curl', '-s', '-m', '6', *args, f"http://{secrets.token_hex(6)}.edns.ip-api.com/json"], 10)
+                run(['curl', '-s', '-m', '5', *args, f"http://{secrets.token_hex(6)}.edns.ip-api.com/json"], 8)
             ).get('dns', {})
             dns_ip, dns_geo = str(dj.get('ip', '')), str(dj.get('geo', ''))
         except Exception:
@@ -730,36 +776,63 @@ def tcp_ping_batch_via_relay(failed_items, direct_alive_ids=None, max_relays=4):
 
 
 def check_proxy_multi_endpoint(p):
-    """Kiểm tra trực tiếp IP thoát, quốc gia, ping thật (edge RTT) và DNS của 1 proxy/VPN.
+    """Kiểm tra trực tiếp TCP, ICMP, IP thoát, quốc gia, ping thật (edge RTT) và DNS của 1 proxy/VPN.
     LUÔN kiểm tra thẳng qua kết nối mạng hiện tại — KHÔNG mượn proxy/VPN khác làm relay!
     """
-    from proxy.parser import proxy_session
+    from proxy.parser import icmp_ping, proxy_session, resolve_host_ipv4, tcp_ping
+
+    host = str(p.get('ip', '')).strip()
+    port = p.get('port', '')
+    resolved_ip = resolve_host_ipv4(host)
+    tcp_ms = tcp_ping(resolved_ip or host, port, to=4.0)
+    icmp_ms = icmp_ping(resolved_ip or host, timeout=2) if tcp_ms >= 0 else -1
 
     info, ping, dns_ip, dns_geo = {}, 0, '', ''
+    sess_err = ''
     done = (lambda: None)
     try:
         args, done = proxy_session(p)
         info, ping, dns_ip, dns_geo = _probe_ip_over_curl_args(args)
-    except Exception:
-        pass
+    except Exception as e:
+        sess_err = str(e)
     finally:
         done()
 
-    if info.get('ip'):
+    if info.get('ip') or info.get('tunnel_ok'):
         country = info.get('country', 'N/A')
+        ip_out = info.get('ip') or resolved_ip or host
         match = bool(dns_geo and country and country.lower() in dns_geo.lower())
+        eff_ping = ping if ping > 0 else (tcp_ms if tcp_ms > 0 else 1)
         return {
             "ok": True,
-            "ip_out": info['ip'],
+            "ip_out": ip_out,
             "country": country,
-            "ping": f"{ping}ms",
+            "ping": f"{eff_ping}ms",
+            "tcp": tcp_ms if tcp_ms >= 0 else eff_ping,
+            "icmp": icmp_ms,
             "dns_ip": dns_ip,
             "dns_geo": dns_geo,
             "dns_match": match,
             "via_relay": "",
+            "error": "",
         }
 
-    return {"ok": False, "wan_down": not wan_direct_healthy()}
+    if not resolved_ip and host:
+        reason = f"Không phân giải được tên miền máy chủ ({host})"
+    elif tcp_ms < 0:
+        reason = f"Không kết nối được cổng TCP {host}:{port} (kiểm tra mạng 4G/WAN hoặc máy chủ đang tắt)"
+    elif sess_err:
+        reason = sess_err
+    else:
+        reason = f"TCP mở ({tcp_ms}ms) nhưng đường hầm VPN/Proxy không phản hồi (kiểm tra UUID, mật khẩu, SNI hoặc TLS)"
+
+    return {
+        "ok": False,
+        "tcp": tcp_ms,
+        "icmp": icmp_ms,
+        "wan_down": not wan_direct_healthy(),
+        "error": reason,
+    }
 
 
 def smart_sync_time(force=False):

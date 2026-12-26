@@ -1,12 +1,14 @@
 """HTTP API tối giản & bảo mật cho KHANH OS (Lite 4G & VPN Edition)."""
 
+import mimetypes
 import os
 import time
 
-from flask import jsonify, request, send_file, session
+from flask import Response, jsonify, request, send_file, session
 
 from core.auth import ensure_csrf, need_auth, verify_login
 from core.config import DEFAULT_LAN_IP, DEFAULT_WIFI_PASS, DEFAULT_WIFI_SSID, DIR, VERSION
+from core.integrity import get_sealed_asset, get_security_status
 from core.shell import bad, log, uci
 from core.store import load_auth, load_proxy_data, save_proxy_data
 from core.time_sync import TIME_STATE, enforce_gmt7, format_gmt7, sync_from_browser
@@ -15,6 +17,7 @@ from network.system_info import (
     PING,
     active_wan,
     all_seen_devices,
+    get_board_model,
     get_conns,
     get_cpu_data,
     get_mem,
@@ -32,6 +35,41 @@ from web.actions import ACTIONS
 _prev_cpu = {"idle": 0.0, "total": 0.0}
 _prev_net = {"t": 0.0, "rx": 0, "tx": 0}
 _rt_cache = {"t": 0.0, "aw": None, "clients": 0}
+_BOARD_MODEL = None
+
+
+def _board_model():
+    global _BOARD_MODEL
+    if _BOARD_MODEL is None:
+        _BOARD_MODEL = get_board_model()
+    return _BOARD_MODEL
+
+
+def _active_vpn_summary(pd=None):
+    if pd is None:
+        pd = load_proxy_data()
+    st = pd.get('settings') or {}
+    pxs = pd.get('proxies') or []
+    gid = st.get('global_proxy') or ''
+    p = next((x for x in pxs if x['id'] == gid), None)
+    if not p and pxs:
+        p = next((x for x in pxs if x.get('status') == 'Live'), pxs[0])
+    if not p:
+        return None
+    return {
+        "id": p.get('id', ''),
+        "name": p.get('name', ''),
+        "type": p.get('type', ''),
+        "ip": p.get('ip', ''),
+        "port": p.get('port', ''),
+        "status": p.get('status', ''),
+        "ping": p.get('ping', ''),
+        "tcp": p.get('tcp'),
+        "icmp": p.get('icmp'),
+        "ip_out": p.get('ip_out', ''),
+        "country": p.get('country', ''),
+        "dns_match": bool(p.get('dns_match')),
+    }
 
 
 def register_routes(app):
@@ -60,10 +98,27 @@ def register_routes(app):
 
     @app.route('/')
     def index():
+        raw = get_sealed_asset('templates/index.html')
+        if raw is not None:
+            return Response(raw, mimetype='text/html; charset=utf-8')
         p = os.path.join(DIR, 'templates', 'index.html')
         if os.path.exists(p):
             return send_file(p)
         return 'Thiếu templates/index.html', 404
+
+    @app.route('/static/<path:filename>')
+    def sealed_static(filename):
+        safe = filename.replace('\\', '/').lstrip('/')
+        if '..' in safe.split('/'):
+            return '', 404
+        raw = get_sealed_asset('static/' + safe)
+        if raw is not None:
+            mt, _ = mimetypes.guess_type(safe)
+            return Response(raw, mimetype=mt or 'application/octet-stream')
+        p = os.path.join(DIR, 'static', safe)
+        if os.path.isfile(p):
+            return send_file(p)
+        return '', 404
 
     @app.route('/api/me')
     def me():
@@ -129,7 +184,16 @@ def register_routes(app):
             is_default_pw=bool(a.get('is_default_pw')),
             first_run_done=bool(a.get('first_run_done')),
             time={"now": format_gmt7(), "synced": bool(TIME_STATE['synced']), "source": TIME_STATE['source'], "tz": TIME_STATE['tz']},
-            sys={"uptime": get_uptime(), "temp": get_temp(), "ram": ram_p, "ram_t": ram_t, "rx_total": rx_tot, "tx_total": tx_tot},
+            sys={
+                "model": _board_model(),
+                "uptime": get_uptime(),
+                "temp": get_temp(),
+                "ram": ram_p,
+                "ram_t": ram_t,
+                "rx_total": rx_tot,
+                "tx_total": tx_tot,
+            },
+            rom_security=get_security_status(),
             wan={
                 "active_name": aw['name'],
                 "mode": pd.get('settings', {}).get('internet_mode', 'card4g'),
@@ -151,6 +215,7 @@ def register_routes(app):
             lte_dash=get_lte_dash_cache(),
             vpn_running=any_xray_running(),
             vpn_uptime=vpn_uptime_sec(),
+            vpn_server=_active_vpn_summary(pd),
             running_proxies=running_ids,
             data=pd,
             csrf=ensure_csrf(),
@@ -178,6 +243,7 @@ def register_routes(app):
         rx_s = max(0, (rx_tot - _prev_net['rx']) / dt) if dt else 0
         tx_s = max(0, (tx_tot - _prev_net['tx']) / dt) if dt else 0
         _prev_net.update(t=now, rx=rx_tot, tx=tx_tot)
+        pd = load_proxy_data()
         return jsonify(
             cpu=round(cpu, 1),
             ram=ram_p,
@@ -193,12 +259,92 @@ def register_routes(app):
             ping=PING['ms'],
             wan_up=aw['up'],
             wan_name=aw['name'],
+            wan_dev=aw['dev'],
+            wan_mode=pd.get('settings', {}).get('internet_mode', 'card4g'),
             wan_ip=aw['ip'],
             vpn_running=any_xray_running(),
             vpn_uptime=vpn_uptime_sec(),
+            vpn_server=_active_vpn_summary(pd),
+            model=_board_model(),
             time=format_gmt7(),
             time_source=TIME_STATE['source'],
             lte_dash=get_lte_dash_cache(),
+        )
+
+    @app.route('/api/ping_vpn', methods=['GET', 'POST'])
+    @need_auth
+    def ping_vpn_main():
+        """Test ping nhanh máy chủ VPN/Proxy đang dùng ngay từ giao diện chính (TCP + ICMP + Tunnel E2E)."""
+        from proxy.smart_egress import check_proxy_multi_endpoint
+
+        d = request.get_json(silent=True) or {}
+        pid = str(d.get('id') or request.args.get('id') or '').strip()
+        data = load_proxy_data()
+        pxs = data.get('proxies') or []
+        st = data.get('settings') or {}
+
+        p = next((x for x in pxs if x['id'] == pid), None) if pid else None
+        if not p and st.get('global_proxy'):
+            p = next((x for x in pxs if x['id'] == st['global_proxy']), None)
+        if not p and pxs:
+            p = next((x for x in pxs if x.get('status') == 'Live'), pxs[0])
+        if not p:
+            return jsonify(ok=False, error="Chưa có máy chủ VPN nào — hãy vào mục VPN để thêm máy chủ")
+
+        chk = check_proxy_multi_endpoint(p)
+        data = load_proxy_data()
+        p2 = next((x for x in data.get('proxies', []) if x['id'] == p['id']), None)
+        if chk.get('ok'):
+            upd = dict(
+                status='Live',
+                country=chk['country'],
+                ping=chk['ping'],
+                tcp=chk.get('tcp', -1),
+                icmp=chk.get('icmp', -1),
+                ip_out=chk['ip_out'],
+                dns_ip=chk['dns_ip'],
+                dns_geo=chk['dns_geo'],
+                dns_match=chk['dns_match'],
+                via_relay='',
+            )
+            if p2:
+                p2.update(**upd)
+                save_proxy_data(data)
+            return jsonify(
+                ok=True,
+                id=p['id'],
+                name=p.get('name', ''),
+                type=p.get('type', ''),
+                host=p.get('ip', ''),
+                port=p.get('port', ''),
+                **upd,
+            )
+
+        err_msg = chk.get('error') or 'Máy chủ VPN/Proxy không phản hồi'
+        if p2:
+            p2.update(
+                status='Die',
+                country='N/A',
+                ping='Timeout',
+                tcp=chk.get('tcp', -1),
+                icmp=chk.get('icmp', -1),
+                dns_ip='',
+                dns_geo='',
+                dns_match=False,
+                via_relay='',
+            )
+            save_proxy_data(data)
+        return jsonify(
+            ok=False,
+            id=p['id'],
+            name=p.get('name', ''),
+            type=p.get('type', ''),
+            host=p.get('ip', ''),
+            port=p.get('port', ''),
+            status='Die',
+            tcp=chk.get('tcp', -1),
+            icmp=chk.get('icmp', -1),
+            error=err_msg,
         )
 
     @app.route('/api/check_vpn/<pid>')
@@ -209,35 +355,53 @@ def register_routes(app):
         data = load_proxy_data()
         p = next((x for x in data['proxies'] if x['id'] == pid), None)
         if not p:
-            return jsonify(status='error')
+            return jsonify(status='error', error='Không tìm thấy máy chủ')
         chk = check_proxy_multi_endpoint(p)
 
         data = load_proxy_data()
         p = next((x for x in data['proxies'] if x['id'] == pid), None)
         if not p:
-            return jsonify(status='error')
+            return jsonify(status='error', error='Không tìm thấy máy chủ')
         if chk.get('ok'):
             via_r = chk.get('via_relay', '')
             upd = dict(
                 status='Live',
                 country=chk['country'],
                 ping=chk['ping'],
+                tcp=chk.get('tcp', -1),
+                icmp=chk.get('icmp', -1),
                 ip_out=chk['ip_out'],
                 dns_ip=chk['dns_ip'],
                 dns_geo=chk['dns_geo'],
                 dns_match=chk['dns_match'],
                 via_relay=via_r,
             )
-            try:
-                upd['tcp'] = int(str(chk['ping']).replace('ms', '').strip())
-            except Exception:
-                pass
+            if upd['tcp'] is None or upd['tcp'] < 0:
+                try:
+                    upd['tcp'] = int(str(chk['ping']).replace('ms', '').strip())
+                except Exception:
+                    pass
             p.update(**upd)
             save_proxy_data(data)
             return jsonify(status='Live', **upd)
-        p.update(status='Die', country='N/A', ping='Timeout', dns_ip='', dns_geo='', dns_match=False, via_relay='')
+        p.update(
+            status='Die',
+            country='N/A',
+            ping='Timeout',
+            tcp=chk.get('tcp', -1),
+            icmp=chk.get('icmp', -1),
+            dns_ip='',
+            dns_geo='',
+            dns_match=False,
+            via_relay='',
+        )
         save_proxy_data(data)
-        return jsonify(status='Die')
+        return jsonify(
+            status='Die',
+            tcp=chk.get('tcp', -1),
+            icmp=chk.get('icmp', -1),
+            error=chk.get('error', 'Không phản hồi'),
+        )
 
     @app.route('/api/do', methods=['POST'])
     @need_auth

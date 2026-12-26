@@ -23,7 +23,24 @@ const IC = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
-  chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>'
+  chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  router: '<rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/><line x1="10" y1="17.5" x2="10.01" y2="17.5"/><path d="M12 14V8"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/>',
+  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'
+};
+
+const CONN_MODE_OPTS = [
+  ['card4g', 'Card 4G / 5G (M.2 / Mini PCIe)'],
+  ['usb4g', 'USB 4G (Dongle / HiLink / NCM)'],
+  ['usb_tether', 'USB Tethering (Chia sẻ từ điện thoại)'],
+  ['dhcp', 'Cáp mạng WAN (DHCP tự động)'],
+  ['pppoe', 'Cáp quang WAN (Quay số PPPoE)']
+];
+const CONN_MODE_SHORT = {
+  card4g: 'Card 4G / 5G',
+  usb4g: 'USB 4G',
+  usb_tether: 'USB Tethering',
+  dhcp: 'WAN DHCP',
+  pppoe: 'WAN PPPoE'
 };
 const ico = (n, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
 
@@ -41,6 +58,7 @@ const MOB_PAGES = ['home', 'wan', 'vpn', 'wifi', 'sys', 'about'];
 let S = null;
 let RT = null;
 let CSRF_TOK = '';
+let HOME_VPN_PING = { busy: false, res: null };
 let page = localStorage.kh_pg || 'home';
 if (!PAGES.some(p => p[0] === page)) page = 'home';
 let guideShownOnce = false;
@@ -232,7 +250,7 @@ function render() {
   const views = { home: vHome, wan: vWanLte, vpn: vVpn, lan: vLan, wifi: vWifi, sys: vSys, about: vAbout };
   $('#view').innerHTML = (views[page] || vHome)();
   if (page === 'home') drawHomeCharts();
-  if (page === 'wan' && (WAN_UI.mode === 'card4g' || WAN_UI.mode === 'usb4g')) lteInit();
+  if (page === 'wan' && (WAN_UI.mode === 'card4g' || WAN_UI.mode === 'usb4g' || WAN_UI.mode === 'usb_tether')) lteInit();
 }
 
 // ---- Sparkline charts for Homepage (Traffic Wave + CPU Wave) ----
@@ -278,25 +296,61 @@ function drawHomeCharts() {
   drawWave('ch-cpu', HIST.cpu, '#16a34a', 'rgba(22,163,74,0.20)', 100);
 }
 
-// ---- TRANG CHỦ (thiết kế đúng phong cách ảnh mẫu) ----
+// ---- TRANG CHỦ (Hero + Sơ đồ giao diện realtime + Thống kê) ----
+function renderHomePingBox(activeVpn) {
+  const st = HOME_VPN_PING;
+  if (st.busy) {
+    return `<div class="vpn-ping-res" id="h-vpn-ping-box"><span>Đang đo độ trễ TCP, ICMP và đường hầm VPN…</span></div>`;
+  }
+  const r = st.res;
+  if (r) {
+    if (r.ok) {
+      const icmpTxt = (r.icmp != null && r.icmp >= 0) ? ` · ICMP: <b>${r.icmp}ms</b>` : '';
+      const tcpTxt = (r.tcp != null && r.tcp >= 0) ? ` · TCP: <b>${r.tcp}ms</b>` : '';
+      return `<div class="vpn-ping-res ok" id="h-vpn-ping-box">
+        <span>VPN: <b>${esc(r.ping)}</b>${tcpTxt}${icmpTxt}</span>
+        <span class="mono">${esc(r.ip_out || '')}${r.country ? ' (' + esc(r.country) + ')' : ''}</span>
+      </div>`;
+    }
+    const tcpPart = (r.tcp != null && r.tcp >= 0) ? ` (TCP ${r.tcp}ms)` : '';
+    return `<div class="vpn-ping-res err" id="h-vpn-ping-box"><span>${esc(r.error || 'Không ping được máy chủ VPN')}${tcpPart}</span></div>`;
+  }
+  if (activeVpn && activeVpn.status === 'Live' && activeVpn.ping) {
+    return `<div class="vpn-ping-res ok" id="h-vpn-ping-box">
+      <span>Ping gần nhất: <b>${esc(activeVpn.ping)}</b>${activeVpn.tcp > 0 ? ' · TCP: <b>' + activeVpn.tcp + 'ms</b>' : ''}</span>
+      <span class="mono">${esc(activeVpn.ip_out || '')}${activeVpn.country ? ' (' + esc(activeVpn.country) + ')' : ''}</span>
+    </div>`;
+  }
+  return `<div id="h-vpn-ping-box"></div>`;
+}
+
 function vHome() {
   const w = S.wan || {}, ld = S.lte_dash || {}, rt = RT || {}, sy = S.sys || {};
   const d = S.data || {}, st = d.settings || {}, pxs = d.proxies || [];
-  const activeVpn = pxs.find(p => p.id === st.global_proxy);
-  const using4g = w.active_name === 'wwan' || (!w.cable_up && ld.present);
+  const activeVpn = pxs.find(p => p.id === st.global_proxy) || (S.vpn_server ? pxs.find(p => p.id === S.vpn_server.id) : null) || pxs[0] || null;
+  const curMode = (rt.wan_mode || w.mode || st.internet_mode || 'card4g');
+  const using4g = curMode === 'card4g' || curMode === 'usb4g' || curMode === 'usb_tether' || w.active_name === 'wwan';
   const online = !!w.up || !!ld.up;
   const vpnOn = !!S.vpn_running;
   const vpnUpSec = (rt.vpn_uptime != null ? rt.vpn_uptime : S.vpn_uptime) || 0;
   const rxS = rt.rx != null ? rt.rx : 0;
   const txS = rt.tx != null ? rt.tx : 0;
+  const totalRate = rxS + txS;
   const rxTot = rt.rx_total != null ? rt.rx_total : (sy.rx_total || 0);
   const txTot = rt.tx_total != null ? rt.tx_total : (sy.tx_total || 0);
-  const cpuVal = rt.cpu != null ? rt.cpu : 15;
+  const cpuVal = rt.cpu != null ? Math.round(rt.cpu) : 15;
   const ramVal = rt.ram != null ? rt.ram : (sy.ram || 0);
   const tempVal = rt.temp != null ? rt.temp : sy.temp;
   const uptimeVal = rt.uptime != null ? rt.uptime : (sy.uptime || 0);
+  const connsVal = rt.conns != null ? rt.conns : 0;
+  const boardModel = rt.model || sy.model || 'KHANH 4G Router';
+  const wanDev = rt.wan_dev || w.dev || (using4g ? 'wwan0' : 'eth0');
+  const wanPing = (rt.ping != null ? rt.ping : w.ping);
+  const wanPingTxt = (wanPing != null && wanPing >= 0) ? (wanPing + ' ms') : '—';
+  const romSec = S.rom_security || {};
 
   const devs = S.clients || [];
+  const devCount = rt.clients != null ? rt.clients : devs.length;
   const devItems = devs.slice(0, 3).map(c => {
     const isPhone = /iphone|android|galaxy|xiaomi|oppo|pixel|redmi/i.test(c.name || '');
     return `<div class="dev-row">
@@ -308,9 +362,25 @@ function vHome() {
 
   const pubIp = (vpnOn && activeVpn && activeVpn.ip_out) ? activeVpn.ip_out : (w.ip || ld.ip || '—');
   const dnsTxt = vpnOn && st.anti_dns_leak ? 'Qua VPN (Chống rò rỉ)' : ((w.dns || []).join(' / ') || 'Tự động');
+  const wifiOn = (S.wifi || []).filter(x => !x.disabled).map(x => x.ssid).join(' / ') || 'KHANH';
+  const flowCls = totalRate > 200000 ? 'fast' : (online ? 'moving' : '');
+  const vpnPingDisp = (HOME_VPN_PING.res && HOME_VPN_PING.res.ok)
+    ? HOME_VPN_PING.res.ping
+    : (activeVpn && activeVpn.status === 'Live' ? (activeVpn.ping || (activeVpn.tcp > 0 ? activeVpn.tcp + 'ms' : 'Live')) : (activeVpn && activeVpn.tcp > 0 ? 'TCP ' + activeVpn.tcp + 'ms' : 'Chưa đo'));
+  const bigModeTag = curMode === 'usb4g' ? 'USB' : (curMode === 'usb_tether' ? 'TETH' : (using4g ? (ld.net_type && ld.net_type.includes('5G') ? '5G' : '4G') : 'WAN'));
+
+  const svgLink = (id, cls, lblId, lblTxt) => `
+    <div class="tp-link ${cls}" id="${id}">
+      <svg viewBox="0 0 64 24" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="2" y1="12" x2="58" y2="12" class="tp-line-bg"/>
+        <line x1="2" y1="12" x2="58" y2="12" class="tp-line-flow"/>
+        <polyline points="53,7 60,12 53,17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+      </svg>
+      <span class="tp-lbl" id="${lblId}">${esc(lblTxt)}</span>
+    </div>`;
 
   return `
-  <!-- HERO BLUE BANNER: 4G STATUS + VPN STATUS -->
+  <!-- HERO BLUE BANNER: ĐẦU VÀO INTERNET (COMBOBOX) + VPN (TEST PING NGAY TẠI ĐÂY) -->
   <section class="hero">
     <div class="hero-col">
       <div class="hero-art">
@@ -320,22 +390,27 @@ function vHome() {
           <circle cx="32" cy="28" r="3" fill="#ffffff" stroke="#ffffff"/>
           <path d="M22 56L32 31l10 25M25 48h14M27.5 41h9" stroke="#ffffff"/>
         </svg>
-        <span class="big-4g">${using4g ? (ld.net_type && ld.net_type.includes('5G') ? '5G' : '4G') : 'WAN'}</span>
+        <span class="big-4g">${bigModeTag}</span>
       </div>
       <div class="hero-info">
         <div class="hero-title">
-          <h2>${using4g ? 'Trạng thái 4G' : (w.proto === 'pppoe' ? 'WAN PPPoE' : 'WAN DHCP')}</h2>
-          <span class="hbadge ${online ? '' : 'warn'}">${online ? 'Đã kết nối' : 'Chưa kết nối'}</span>
+          <h2>${esc(CONN_MODE_SHORT[curMode] || 'Trạng thái 4G')}</h2>
+          <span class="hbadge ${online ? '' : 'warn'}" id="h-wan-badge">${online ? 'Đã kết nối' : 'Chưa kết nối'}</span>
         </div>
         ${using4g ? `
-          <div class="hrow">Nhà mạng: <b>${esc(ld.operator || 'Đang nhận diện')}</b></div>
+          <div class="hrow">Nhà mạng: <b>${esc(ld.operator || (curMode === 'usb_tether' ? 'USB Tethering' : 'Đang nhận diện'))}</b></div>
           <div class="hrow">Cường độ sóng: ${bars(ld.bars || 0)} <b>${ld.rsrp != null ? ld.rsrp + ' dBm' : ((ld.bars || 0) + '/5 vạch')}</b></div>
         ` : `
           <div class="hrow">Chế độ: <b>${esc((w.proto || 'dhcp').toUpperCase())}</b></div>
           <div class="hrow">Địa chỉ IP: <b class="mono">${esc(w.cable_ip || w.ip || '—')}</b></div>
         `}
-        <div class="hrow">Tốc độ tải xuống: <b class="mono" id="h-rx">${speedMbps(rxS)}</b></div>
-        <div class="hrow">Tốc độ tải lên: <b class="mono" id="h-tx">${speedMbps(txS)}</b></div>
+        <div class="hrow">Tốc độ: <b class="mono" id="h-rx">↓ ${speedMbps(rxS)}</b> <span style="opacity:.6">·</span> <b class="mono" id="h-tx">↑ ${speedMbps(txS)}</b></div>
+        <div class="hero-sel-wrap">
+          <label for="home-wan-mode">Loại kết nối:</label>
+          <select id="home-wan-mode" class="hero-sel" onchange="changeHomeWanMode(this.value)" aria-label="Chọn loại kết nối Internet">
+            ${CONN_MODE_OPTS.map(o => `<option value="${o[0]}" ${curMode === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}
+          </select>
+        </div>
       </div>
     </div>
 
@@ -353,14 +428,100 @@ function vHome() {
       <div class="hero-info">
         <div class="hero-title">
           <h2>VPN</h2>
-          <span class="hbadge ${vpnOn ? '' : 'off'}">${vpnOn ? 'Đang kết nối' : 'Đang tắt'}</span>
+          <span class="hbadge ${vpnOn ? '' : 'off'}" id="h-vpn-badge">${vpnOn ? 'Đang kết nối' : 'Đang tắt'}</span>
         </div>
         <div class="hrow">Loại VPN: <b>${activeVpn ? esc(activeVpn.type.toUpperCase()) : 'Toàn hệ thống'}</b></div>
-        <div class="hrow">Máy chủ: <b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(activeVpn ? activeVpn.name : 'Chưa chọn')}</b></div>
+        <div class="hrow">Máy chủ: <b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(activeVpn ? activeVpn.name : 'Chưa có máy chủ')}</b></div>
         <div class="hrow">Thời gian kết nối: <b class="mono" id="h-vup">${vpnOn ? durClock(vpnUpSec) : '00:00:00'}</b></div>
-        <button class="hbtn ${vpnOn ? 'stop' : 'start'}" onclick="toggleWholeVpn(${!vpnOn})">
-          ${vpnOn ? '<span style="width:10px;height:10px;border-radius:2px;background:#fff;display:inline-block"></span> Ngắt VPN' : 'Bật VPN toàn hệ thống'}
-        </button>
+        <div class="hero-acts">
+          <button class="hbtn ${vpnOn ? 'stop' : 'start'}" onclick="toggleWholeVpn(${!vpnOn})">
+            ${vpnOn ? '<span style="width:10px;height:10px;border-radius:2px;background:#fff;display:inline-block"></span> Ngắt VPN' : 'Bật VPN toàn hệ thống'}
+          </button>
+          <button class="hbtn ping" id="h-vpn-ping-btn" ${HOME_VPN_PING.busy ? 'disabled' : ''} onclick="testHomeVpnPing()">
+            ${ico('activity', 15)} ${HOME_VPN_PING.busy ? 'Đang đo ping…' : 'Test Ping VPN'}
+          </button>
+        </div>
+        ${renderHomePingBox(activeVpn)}
+      </div>
+    </div>
+  </section>
+
+  <!-- REALTIME VISUAL INTERFACE TOPOLOGY DIAGRAM -->
+  <section class="card topo-card" aria-label="Sơ đồ trực quan giao diện mạng thời gian thực">
+    <div class="topo-head">
+      <h2><span class="ch-ic">${ico('activity', 18)} Sơ đồ trực quan giao diện mạng (Realtime)</span></h2>
+      <div class="topo-meta">
+        <span class="tag b mono" id="tp-iface-tag">${esc(wanDev)} · ${esc(CONN_MODE_SHORT[curMode] || curMode)}</span>
+        ${romSec.sealed ? `<span class="tag g">ROM đã ký số RSA-2048</span>` : ''}
+        <span class="live-badge"><span class="live-pulse"></span>Thời gian thực</span>
+      </div>
+    </div>
+
+    <div class="topo-stage">
+      <!-- NODE 1: LAN / WI-FI CLIENTS -->
+      <div class="tp-node ${devCount > 0 ? 'active' : ''}" id="tp-n-lan" onclick="setPage('lan')" title="Nhấn để xem thiết bị LAN & Wi-Fi">
+        <div class="tp-top">
+          <div class="tp-ic">${ico('wifi', 18)}</div>
+          <div class="tp-ttl">
+            <b>Thiết bị LAN / Wi-Fi</b>
+            <small>${esc(wifiOn)}</small>
+          </div>
+        </div>
+        <div class="tp-stats">
+          <div class="tp-kv"><span>Đang kết nối</span><b class="mono" id="tp-devs">${devCount} thiết bị</b></div>
+          <div class="tp-kv"><span>Gateway LAN</span><b class="mono">${esc((S.lan && S.lan.ip) || '192.168.5.1')}</b></div>
+        </div>
+      </div>
+
+      ${svgLink('tp-l1', (devCount > 0 ? 'ok ' : '') + flowCls, 'tp-conns', connsVal + ' phiên')}
+
+      <!-- NODE 2: ROUTER CORE -->
+      <div class="tp-node active" id="tp-n-rtr" onclick="setPage('sys')" title="Nhấn để xem hệ thống">
+        <div class="tp-top">
+          <div class="tp-ic">${ico('router', 18)}</div>
+          <div class="tp-ttl">
+            <b>${esc(boardModel)}</b>
+            <small>KHANH OS v${esc(S.ver || '15.0.0')}</small>
+          </div>
+        </div>
+        <div class="tp-stats">
+          <div class="tp-kv"><span>CPU / RAM</span><b class="mono" id="tp-cpuram">${cpuVal}% · ${ramVal}%</b></div>
+          <div class="tp-kv"><span>Nhiệt độ</span><b class="mono" id="tp-temp">${tempVal != null ? tempVal + '°C' : 'Ổn định'}</b></div>
+        </div>
+      </div>
+
+      ${svgLink('tp-l2', (vpnOn ? 'vpn ' + flowCls : 'bypass'), 'tp-vpn-state', vpnOn ? 'Mã hóa' : 'Trực tiếp')}
+
+      <!-- NODE 3: VPN / PROXY TUNNEL -->
+      <div class="tp-node ${vpnOn ? 'vpn-on' : 'bypass'}" id="tp-n-vpn" onclick="setPage('vpn')" title="Nhấn để cấu hình VPN">
+        <div class="tp-top">
+          <div class="tp-ic">${ico('vpn', 18)}</div>
+          <div class="tp-ttl">
+            <b>${vpnOn ? 'Đường hầm VPN' : 'VPN (Đang tắt)'}</b>
+            <small id="tp-vpn-name">${esc(activeVpn ? activeVpn.name : 'Chưa chọn máy chủ')}</small>
+          </div>
+        </div>
+        <div class="tp-stats">
+          <div class="tp-kv"><span>Độ trễ VPN</span><b class="mono" id="tp-vpn-ping">${esc(vpnPingDisp)}</b></div>
+          <div class="tp-kv"><span>Chống rò rỉ</span><b>${vpnOn && st.anti_dns_leak && st.anti_ip_leak ? 'DNS + IP: BẬT' : (vpnOn ? 'Đang bật' : 'Tạm nghỉ')}</b></div>
+        </div>
+      </div>
+
+      ${svgLink('tp-l3', (online ? 'ok ' + flowCls : 'err'), 'tp-speed', speedMbps(rxS))}
+
+      <!-- NODE 4: WAN / 4G / USB INTERFACE -->
+      <div class="tp-node ${online ? 'active' : 'off'}" id="tp-n-wan" onclick="setPage('wan')" title="Nhấn để cài đặt 4G / USB / WAN">
+        <div class="tp-top">
+          <div class="tp-ic">${ico(curMode === 'usb4g' || curMode === 'usb_tether' ? 'usb' : (using4g ? 'lte' : 'cable'), 18)}</div>
+          <div class="tp-ttl">
+            <b id="tp-wan-title">${esc(CONN_MODE_SHORT[curMode] || 'Internet')}</b>
+            <small class="mono" id="tp-wan-dev">${esc(wanDev)} · ${online ? 'Trực tuyến' : 'Ngoại tuyến'}</small>
+          </div>
+        </div>
+        <div class="tp-stats">
+          <div class="tp-kv"><span>IP thoát</span><b class="mono" id="tp-pub-ip">${esc(pubIp)}</b></div>
+          <div class="tp-kv"><span>Ping WAN</span><b class="mono" id="tp-wan-ping">${esc(wanPingTxt)}</b></div>
+        </div>
       </div>
     </div>
   </section>
@@ -373,7 +534,7 @@ function vHome() {
         <div class="ok-circ ${online ? '' : 'off'}">${ico(online ? 'check' : 'power', 24)}</div>
         <div>
           <b class="${online ? '' : 'off'}">${online ? 'Đang truy cập Internet' : 'Chưa có Internet'}</b>
-          <small>${online ? (using4g ? 'Mạng 4G hoạt động ổn định' : 'Kết nối cáp WAN ổn định') : 'Kiểm tra SIM 4G hoặc cáp WAN'}</small>
+          <small>${online ? (using4g ? 'Đầu vào ' + esc(CONN_MODE_SHORT[curMode] || '4G') + ' hoạt động ổn định' : 'Kết nối cáp WAN ổn định') : 'Kiểm tra SIM 4G, cổng USB hoặc cáp WAN'}</small>
         </div>
       </div>
       <div class="kv-list">
@@ -415,7 +576,7 @@ function vHome() {
         <button class="qa-tile t1" onclick="setPage('wifi')">${ico('wifi', 26)}<span>Quản lý Wi-Fi</span></button>
         <button class="qa-tile t2" onclick="go('lte_rotate_ip',{},{reload:false})">${ico('refresh', 26)}<span>Đổi IP / Modem 4G</span></button>
         <button class="qa-tile t3" onclick="go('reboot',{},{ask:'Khởi động lại bộ định tuyến?'})">${ico('power', 26)}<span>Khởi động lại Router</span></button>
-        <button class="qa-tile t4" onclick="setPage('vpn')">${ico('gear', 26)}<span>Cài đặt VPN</span></button>
+        <button class="qa-tile t4" onclick="testHomeVpnPing()">${ico('activity', 26)}<span>Test Ping VPN</span></button>
       </div>
     </div>
 
@@ -423,10 +584,10 @@ function vHome() {
       <h2><span class="ch-ic">${ico('info', 18)} Thông tin hệ thống</span></h2>
       <div class="sys-split">
         <div class="kv-list" style="border:0;padding:0">
-          <div class="kv"><span class="k">Phiên bản Firmware:</span><span class="v mono">v${esc(S.ver || '13.0.0')}</span></div>
+          <div class="kv"><span class="k">Phần cứng:</span><span class="v">${esc(boardModel)}</span></div>
+          <div class="kv"><span class="k">Phiên bản Firmware:</span><span class="v mono">v${esc(S.ver || '15.0.0')}</span></div>
           <div class="kv"><span class="k">Thời gian hoạt động:</span><span class="v mono" id="s-up">${durLong(uptimeVal)}</span></div>
-          <div class="kv"><span class="k">Nhiệt độ CPU:</span><span class="v mono" id="s-temp">${tempVal != null ? tempVal + '°C' : 'Ổn định'}</span></div>
-          <div class="kv"><span class="k">Bộ nhớ sử dụng:</span><span class="v mono" id="s-ram">${ramVal}%</span></div>
+          <div class="kv"><span class="k">Nhiệt độ / RAM:</span><span class="v mono"><span id="s-temp">${tempVal != null ? tempVal + '°C' : 'Ổn định'}</span> · <span id="s-ram">${ramVal}%</span></span></div>
         </div>
         <div class="cpu-box">
           <div class="cpu-hd" id="s-cpu-lbl">CPU ${cpuVal}%</div>
@@ -435,6 +596,51 @@ function vHome() {
       </div>
     </div>
   </div>`;
+}
+
+async function changeHomeWanMode(mode) {
+  if (!mode) return;
+  if (typeof WAN_UI !== 'undefined') {
+    WAN_UI.mode = (mode === 'usb_tether' ? 'usb4g' : mode);
+    WAN_UI.userPicked = true;
+  }
+  const r = await go('wan_mode', { mode });
+  if (mode === 'pppoe' && r && r.ok && S && S.wan && !S.wan.user) {
+    setPage('wan');
+  }
+}
+
+async function testHomeVpnPing() {
+  if (HOME_VPN_PING.busy) return;
+  HOME_VPN_PING.busy = true;
+  const btn = $('#h-vpn-ping-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = `${ico('activity', 15)} Đang đo ping…`; }
+  const box = $('#h-vpn-ping-box');
+  if (box) box.outerHTML = renderHomePingBox(null);
+  try {
+    const r = await call('/api/ping_vpn', {});
+    HOME_VPN_PING.res = r;
+    if (r && r.ok) {
+      toast(`Ping VPN ${r.name || ''}: ${r.ping} (${r.country || 'Online'})`);
+      const p = ((S && S.data && S.data.proxies) || []).find(x => x.id === r.id);
+      if (p) Object.assign(p, { status: 'Live', ping: r.ping, tcp: r.tcp, icmp: r.icmp, ip_out: r.ip_out, country: r.country, dns_match: r.dns_match });
+      const tp = $('#tp-vpn-ping'); if (tp) tp.textContent = r.ping;
+      const ti = $('#tp-pub-ip'); if (ti && S && S.vpn_running && r.ip_out) ti.textContent = r.ip_out;
+    } else {
+      toast((r && r.error) || 'Không ping được máy chủ VPN', true);
+      const tp = $('#tp-vpn-ping'); if (tp) tp.textContent = 'Timeout';
+    }
+  } catch (e) {
+    HOME_VPN_PING.res = { ok: false, error: 'Lỗi kết nối khi đo ping VPN' };
+  } finally {
+    HOME_VPN_PING.busy = false;
+    if (page === 'home') {
+      const b2 = $('#h-vpn-ping-btn');
+      if (b2) { b2.disabled = false; b2.innerHTML = `${ico('activity', 15)} Test Ping VPN`; }
+      const bx = $('#h-vpn-ping-box');
+      if (bx) bx.outerHTML = renderHomePingBox(null);
+    }
+  }
 }
 
 async function toggleWholeVpn(on) {
@@ -450,15 +656,23 @@ async function pollRealtime() {
     if (r.time && S.time) { S.time.now = r.time; S.time.source = r.time_source || S.time.source; }
     S.vpn_running = r.vpn_running;
     S.vpn_uptime = r.vpn_uptime;
-    if (S.wan) { S.wan.up = r.wan_up; S.wan.active_name = r.wan_name; S.wan.ip = r.wan_ip; S.wan.ping = r.ping; }
+    if (r.vpn_server) S.vpn_server = r.vpn_server;
+    if (S.wan) {
+      S.wan.up = r.wan_up;
+      S.wan.active_name = r.wan_name;
+      S.wan.dev = r.wan_dev || S.wan.dev;
+      S.wan.mode = r.wan_mode || S.wan.mode;
+      S.wan.ip = r.wan_ip;
+      S.wan.ping = r.ping;
+    }
 
     HIST.cpu.push(Math.round(r.cpu || 0)); if (HIST.cpu.length > 20) HIST.cpu.shift();
     HIST.net.push(Math.round(((r.rx || 0) + (r.tx || 0)) / 1024)); if (HIST.net.length > 20) HIST.net.shift();
     updHeader();
 
     if (page === 'home') {
-      const hr = $('#h-rx'); if (hr) hr.textContent = speedMbps(r.rx);
-      const ht = $('#h-tx'); if (ht) ht.textContent = speedMbps(r.tx);
+      const hr = $('#h-rx'); if (hr) hr.textContent = '↓ ' + speedMbps(r.rx);
+      const ht = $('#h-tx'); if (ht) ht.textContent = '↑ ' + speedMbps(r.tx);
       const hv = $('#h-vup'); if (hv) hv.textContent = r.vpn_running ? durClock(r.vpn_uptime) : '00:00:00';
       const mr = $('#m-rxtot'); if (mr) mr.textContent = bytes(r.rx_total);
       const mt = $('#m-txtot'); if (mt) mt.textContent = bytes(r.tx_total);
@@ -466,11 +680,30 @@ async function pollRealtime() {
       const stp = $('#s-temp'); if (stp) stp.textContent = r.temp != null ? r.temp + '°C' : 'Ổn định';
       const sr = $('#s-ram'); if (sr) sr.textContent = r.ram + '%';
       const sc = $('#s-cpu-lbl'); if (sc) sc.textContent = 'CPU ' + Math.round(r.cpu) + '%';
+
+      // Cập nhật sơ đồ giao diện realtime tại chỗ (không giật DOM)
+      const online = !!r.wan_up || !!(r.lte_dash && r.lte_dash.up);
+      const rate = (r.rx || 0) + (r.tx || 0);
+      const flow = rate > 200000 ? 'fast' : (online ? 'moving' : '');
+      const td = $('#tp-devs'); if (td && r.clients != null) td.textContent = r.clients + ' thiết bị';
+      const tc = $('#tp-conns'); if (tc && r.conns != null) tc.textContent = r.conns + ' phiên';
+      const tcr = $('#tp-cpuram'); if (tcr) tcr.textContent = Math.round(r.cpu || 0) + '% · ' + r.ram + '%';
+      const ttp = $('#tp-temp'); if (ttp) ttp.textContent = r.temp != null ? r.temp + '°C' : 'Ổn định';
+      const tsp = $('#tp-speed'); if (tsp) tsp.textContent = speedMbps(r.rx);
+      const twp = $('#tp-wan-ping'); if (twp) twp.textContent = (r.ping != null && r.ping >= 0) ? (r.ping + ' ms') : '—';
+      const twd = $('#tp-wan-dev'); if (twd) twd.textContent = (r.wan_dev || 'wwan0') + ' · ' + (online ? 'Trực tuyến' : 'Ngoại tuyến');
+      const l1 = $('#tp-l1'); if (l1) l1.className = 'tp-link ' + ((r.clients || 0) > 0 ? 'ok ' : '') + flow;
+      const l2 = $('#tp-l2'); if (l2) l2.className = 'tp-link ' + (r.vpn_running ? ('vpn ' + flow) : 'bypass');
+      const l3 = $('#tp-l3'); if (l3) l3.className = 'tp-link ' + (online ? ('ok ' + flow) : 'err');
+      const vs = $('#tp-vpn-state'); if (vs) vs.textContent = r.vpn_running ? 'Mã hóa' : 'Trực tiếp';
+      const nw = $('#tp-n-wan'); if (nw) nw.className = 'tp-node ' + (online ? 'active' : 'off');
+      const nv = $('#tp-n-vpn'); if (nv) nv.className = 'tp-node ' + (r.vpn_running ? 'vpn-on' : 'bypass');
+
       drawHomeCharts();
     }
   } catch (e) {}
 }
 
-setInterval(pollRealtime, 8000);
+setInterval(pollRealtime, 4000);
 nav();
 checkMe();

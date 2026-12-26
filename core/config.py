@@ -2,11 +2,13 @@ import os
 import re
 import threading
 
-VERSION = '14.0.0'
+VERSION = '15.0.0'
 CHANGELOG = (
-    "14.0.0: Check VPN/Proxy trực tiếp (không mượn relay), chọn chủ động phương thức đầu vào Internet "
-    "(Card 4G / USB 4G / WAN DHCP / WAN PPPoE), bổ sung Hộp thư đi SMS, ẩn hoàn toàn mọi thông tin mật khẩu "
-    "khỏi giao diện, mật khẩu SSH mặc định ẩn và tối ưu sâu hệ thống (sysctl TCP low-latency, RPS 4 luồng, Xray nice -10, GOGC=100) hạ ping VPN."
+    "15.0.0: Thêm nút Test Ping VPN ngay trang chủ, sửa triệt để lỗi không ping được máy chủ VPN/Proxy "
+    "(ưu tiên IPv4, tự dự phòng DNS 1.1.1.1, hỗ trợ Cloudflare Trace + generate_204 + tương thích Xray), "
+    "thêm Combobox chọn loại kết nối (Card 4G / USB 4G / USB Tethering / WAN DHCP / WAN PPPoE), "
+    "hiển thị sơ đồ trực quan giao diện mạng thời gian thực (Realtime), mã hóa gói hệ thống & ký số RSA-2048 "
+    "chống bung sửa ROM khi build, và hỗ trợ build thêm ROM cho Xiaomi Mi Router 3G (R3G)."
 )
 
 DEFAULT_USER = 'admin'

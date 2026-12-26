@@ -331,6 +331,217 @@ class TestKhanhOsLite(unittest.TestCase):
             if m:
                 self.fail(f'Phát hiện mật khẩu lộ trên UI ({m.group(0)!r}) trong {uf.name}')
 
+    def test_09_vpn_ping_fix_main_api_combobox_and_realtime_topology(self):
+        """Kiểm tra v15.0.0: Fix ping VPN/Proxy, API /api/ping_vpn trang chủ, Combobox loại kết nối & Sơ đồ realtime."""
+        import socket
+        import threading
+        import app as main_app
+        import network.system_info as si
+        import proxy.parser as parser
+        import proxy.smart_egress as se
+        from core.store import load_proxy_data, save_proxy_data
+
+        # 1. Kiểm tra tcp_ping thật trên cổng loopback IPv4
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(2)
+        port = srv.getsockname()[1]
+
+        def _accept_once():
+            try:
+                c, _ = srv.accept()
+                c.close()
+            except Exception:
+                pass
+
+        t = threading.Thread(target=_accept_once, daemon=True)
+        t.start()
+        try:
+            ms = parser.tcp_ping('127.0.0.1', port, to=2.0)
+            self.assertGreaterEqual(ms, 1)
+        finally:
+            srv.close()
+
+        # 2. Kiểm tra check_proxy_multi_endpoint: Cloudflare trace & fallback tunnel_ok khi IP-geo bị rate-limit
+        px = {'id': 'px_test', 'name': 'SG-VLESS', 'type': 'vless', 'ip': '127.0.0.1', 'port': '443', 'uuid': '11111111-1111-1111-1111-111111111111'}
+        with patch.object(parser, 'resolve_host_ipv4', return_value='1.1.1.1'), \
+             patch.object(parser, 'tcp_ping', return_value=24), \
+             patch.object(parser, 'icmp_ping', return_value=22), \
+             patch.object(parser, 'proxy_session', return_value=(['-x', 'http://127.0.0.1:38888'], lambda: None)), \
+             patch.object(se, '_measure_edge_rtt_ms', return_value=39), \
+             patch.object(se, 'run', side_effect=['ip=45.32.10.20\nloc=SG\n', '{}']):
+            res = se.check_proxy_multi_endpoint(px)
+            self.assertTrue(res['ok'])
+            self.assertEqual(res['ping'], '39ms')
+            self.assertEqual(res['tcp'], 24)
+            self.assertEqual(res['icmp'], 22)
+            self.assertEqual(res['ip_out'], '45.32.10.20')
+            self.assertEqual(res['country'], 'Singapore')
+
+        # Ngay cả khi mọi IP-geo API trả rỗng/429, nếu generate_204 thành công vẫn trả Live!
+        with patch.object(parser, 'resolve_host_ipv4', return_value='1.1.1.1'), \
+             patch.object(parser, 'tcp_ping', return_value=31), \
+             patch.object(parser, 'icmp_ping', return_value=-1), \
+             patch.object(parser, 'proxy_session', return_value=(['-x', 'http://127.0.0.1:38888'], lambda: None)), \
+             patch.object(se, '_measure_edge_rtt_ms', return_value=45), \
+             patch.object(se, 'run', return_value=''):
+            res2 = se.check_proxy_multi_endpoint(px)
+            self.assertTrue(res2['ok'])
+            self.assertEqual(res2['ping'], '45ms')
+
+        # 3. Kiểm tra endpoint /api/ping_vpn trên Flask (có đăng nhập + CSRF)
+        d = load_proxy_data()
+        d['proxies'].append(px)
+        d['settings']['global_proxy'] = 'px_test'
+        save_proxy_data(d)
+
+        client = main_app.app.test_client()
+        lr = client.post('/api/login', json={'user': 'admin', 'password': 'admin'})
+        self.assertEqual(lr.status_code, 200)
+        csrf = lr.get_json()['csrf']
+
+        fake_chk = {'ok': True, 'ip_out': '45.32.10.20', 'country': 'Singapore', 'ping': '36ms', 'tcp': 22, 'icmp': 20, 'dns_ip': '1.1.1.1', 'dns_geo': 'Singapore', 'dns_match': True, 'via_relay': '', 'error': ''}
+        with patch.object(se, 'check_proxy_multi_endpoint', return_value=fake_chk):
+            pr = client.post(
+                '/api/ping_vpn',
+                json={},
+                headers={'X-CSRF-Token': csrf, 'X-Requested-With': 'XMLHttpRequest'},
+            )
+            self.assertEqual(pr.status_code, 200)
+            pj = pr.get_json()
+            self.assertTrue(pj['ok'])
+            self.assertEqual(pj['ping'], '36ms')
+            self.assertEqual(pj['tcp'], 22)
+            self.assertEqual(pj['ip_out'], '45.32.10.20')
+
+        # Kiểm tra /api/state và /api/realtime trả đủ trường cho Sơ đồ realtime
+        sr = client.get('/api/state')
+        self.assertEqual(sr.status_code, 200)
+        sj = sr.get_json()
+        self.assertIn('model', sj['sys'])
+        self.assertIn('rom_security', sj)
+        self.assertIn('vpn_server', sj)
+
+        rr = client.get('/api/realtime')
+        self.assertEqual(rr.status_code, 200)
+        rj = rr.get_json()
+        for k in ('wan_mode', 'wan_dev', 'vpn_server', 'model', 'clients', 'conns'):
+            self.assertIn(k, rj)
+
+        # 4. Kiểm tra đủ 5 loại kết nối trong act_wan_mode (kể cả usb_tether)
+        with patch.object(si, 'uci', return_value=''), \
+             patch.object(si, 'later'), \
+             patch('proxy.engine.reapply_later'):
+            for mode in ('card4g', 'usb4g', 'usb_tether', 'dhcp', 'pppoe'):
+                r = si.act_wan_mode({'mode': mode})
+                self.assertTrue(r['ok'])
+                self.assertEqual(load_proxy_data()['settings']['internet_mode'], mode)
+
+        # 5. Kiểm tra UI có đủ nút Test Ping VPN, Combobox loại kết nối và Sơ đồ realtime
+        app_js = pathlib.Path(ROOT, 'static', 'js', 'app.js').read_text(encoding='utf-8')
+        for marker in ('testHomeVpnPing', 'home-wan-mode', 'usb_tether', 'topo-stage', 'tp-n-lan', 'tp-n-rtr', 'tp-n-vpn', 'tp-n-wan'):
+            self.assertIn(marker, app_js)
+
+    def test_10_rom_encryption_rsa_signature_anti_tamper_and_r3g_workflow(self):
+        """Kiểm tra mã hóa ROM (khanh_os.pkg), chữ ký số RSA-2048 chống bung sửa ROM, và workflow Xiaomi R3P + R3G."""
+        import shutil
+        import subprocess
+        from core.integrity import verify_rsa_sha256
+        import rom.seal_rom as seal_rom
+
+        # 1. Dựng cây rootfs giả lập đầy đủ để test seal_rootfs -> boot thật -> tamper thật!
+        rootfs = os.path.join(self.tmp.name, 'fake_rootfs')
+        key_dir = os.path.join(self.tmp.name, 'keys_outside')
+        app_dir = os.path.join(rootfs, 'root', 'router_ui')
+        os.makedirs(app_dir, exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, 'app.py'), os.path.join(app_dir, 'app.py'))
+        for sub in ('core', 'proxy', 'network', 'web', 'workers', 'templates', 'static'):
+            shutil.copytree(
+                os.path.join(ROOT, sub),
+                os.path.join(app_dir, sub),
+                ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+            )
+
+        sys_stub_files = {
+            'etc/init.d/khanh-router': '#!/bin/sh\necho khanh\n',
+            'etc/rc.local': 'exit 0\n',
+            'etc/sysctl.d/99-khanh-lowlatency.conf': 'net.ipv4.tcp_low_latency = 1\n',
+            'etc/banner': 'KHANH OS R3G\n',
+            'etc/TZ': 'ICT-7\n',
+            'etc/uci-defaults/99-khanh-router-os': '#!/bin/sh\nexit 0\n',
+        }
+        for rel, body in sys_stub_files.items():
+            fp = os.path.join(rootfs, rel)
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(body)
+
+        info = seal_rom.seal_rootfs(rootfs, 'r3g', '15.0.0', key_dir)
+        self.assertGreater(info['pkg_size'], 5000)
+
+        # Mã nguồn plaintext phải bị xóa sạch khỏi rootfs ROM!
+        for sub in ('core', 'proxy', 'network', 'web', 'workers', 'templates', 'static'):
+            self.assertFalse(os.path.exists(os.path.join(app_dir, sub)), f'{sub} chưa bị xóa sau mã hóa')
+        for req in ('app.py', 'khanh_os.pkg', 'rom.manifest', 'rom.sig'):
+            self.assertTrue(os.path.isfile(os.path.join(app_dir, req)))
+
+        # 2. Chạy thử bản ROM đã mã hóa & ký số trong tiến trình Python độc lập
+        probe_script = (
+            "import sys, os; "
+            f"sys.path.insert(0, {app_dir!r}); "
+            "import app as sealed_app; "
+            "from core.integrity import get_security_status; "
+            "st = get_security_status(); "
+            "assert st['sealed'] and st['verified'], st; "
+            "c = sealed_app.app.test_client(); "
+            "assert c.get('/').status_code == 200; "
+            "assert c.get('/static/js/app.js').status_code == 200; "
+            "assert c.get('/static/css/main.css').status_code == 200; "
+            "print('SEALED_BOOT_OK')"
+        )
+        env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+        ok_run = subprocess.run([sys.executable, '-c', probe_script], cwd=app_dir, capture_output=True, text=True, env=env, timeout=20)
+        self.assertEqual(ok_run.returncode, 0, msg=ok_run.stderr)
+        self.assertIn('SEALED_BOOT_OK', ok_run.stdout)
+
+        # 3. Giả lập bung ROM chỉnh sửa từng tệp -> BẮT BUỘC từ chối chạy với exit code 77!
+        def assert_tamper_refused(rel_path, mutate_fn):
+            target = os.path.join(rootfs, rel_path)
+            with open(target, 'rb') as f:
+                orig = f.read()
+            try:
+                with open(target, 'wb') as f:
+                    f.write(mutate_fn(orig))
+                bad_run = subprocess.run([sys.executable, '-c', probe_script], cwd=app_dir, capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual(bad_run.returncode, 77, msg=f'Sửa {rel_path} không bị chặn! rc={bad_run.returncode} out={bad_run.stdout} err={bad_run.stderr}')
+            finally:
+                with open(target, 'wb') as f:
+                    f.write(orig)
+
+        assert_tamper_refused('etc/banner', lambda b: b + b'HACKED\n')
+        assert_tamper_refused('root/router_ui/app.py', lambda b: b + b'\n# patched\n')
+        assert_tamper_refused('root/router_ui/khanh_os.pkg', lambda b: b[:-1] + bytes([b[-1] ^ 0xFF]))
+        assert_tamper_refused('root/router_ui/rom.sig', lambda b: b[:-1] + bytes([b[-1] ^ 0x01]))
+        assert_tamper_refused('etc/uci-defaults/99-khanh-router-os', lambda b: b + b'echo pwn\n')
+
+        # 4. Kiểm tra ký số file ROM .bin
+        dummy_bin = os.path.join(self.tmp.name, 'khanh-router-r3g-test.bin')
+        with open(dummy_bin, 'wb') as f:
+            f.write(b'\x27\x05\x19\x56' + os.urandom(1024))
+        seal_rom.sign_binaries([dummy_bin], key_dir)
+        self.assertTrue(os.path.isfile(dummy_bin + '.sig'))
+        ki = seal_rom._ensure_keypair(key_dir)
+        self.assertTrue(verify_rsa_sha256(int(ki['n_hex'], 16), int(ki['e']), open(dummy_bin, 'rb').read(), open(dummy_bin + '.sig', 'rb').read()))
+
+        # 5. Kiểm tra workflow GitHub Actions build cả Xiaomi R3P lẫn Xiaomi R3G
+        wf = pathlib.Path(ROOT, '.github', 'workflows', 'build-r3p-rom.yml').read_text(encoding='utf-8')
+        self.assertIn('PROFILE="xiaomi_mi-router-3-pro"', wf)
+        self.assertIn('PROFILE="xiaomi_mi-router-3g"', wf)
+        self.assertIn('khanh-router-r3g-v${VER}-breed-factory.bin', wf)
+        self.assertIn('root/router_ui/khanh_os.pkg', wf)
+        self.assertIn('root/router_ui/rom.sig', wf)
+        self.assertIn('--sign-bin', wf)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

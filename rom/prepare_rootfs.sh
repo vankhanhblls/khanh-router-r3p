@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Chuẩn bị rootfs overlay KHANH OS Lite (4G & VPN Edition) cho Xiaomi R3P
+# Chuẩn bị rootfs overlay KHANH OS Lite (4G & VPN Edition) cho Xiaomi R3P / Xiaomi R3G
+# Tích hợp mã hóa gói hệ thống (HMAC-SHA256-CTR) & chữ ký số RSA-2048 chống bung sửa ROM.
 
 SRC_DIR="${1:-$(pwd)}"
 OUT_DIR="${2:-$(pwd)/rom/build/files}"
 PY_VER="${3:-3.9}"
+BOARD_ID="${4:-r3p}"
+KEY_DIR="${5:-/tmp/khanh_rom_keys}"
 
-echo "==> Đang tạo rootfs overlay KHANH OS tại: $OUT_DIR (Python $PY_VER)"
+BOARD_LABEL="Xiaomi R3P"
+if [ "$BOARD_ID" = "r3g" ]; then
+  BOARD_LABEL="Xiaomi R3G"
+fi
+
+echo "==> Đang tạo rootfs overlay KHANH OS ($BOARD_LABEL) tại: $OUT_DIR (Python $PY_VER)"
 rm -rf "$OUT_DIR"
 mkdir -p \
   "$OUT_DIR/root/router_ui" \
@@ -96,8 +104,8 @@ cat << EOF > "$OUT_DIR/etc/banner"
  | . \\|  _  |/ ___ \\| |\\  |  _  | | |_| |___) |
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_|  \\___/|____/
 
-  KHANH OS v${VER:-14.0.0} — Lite 4G & VPN Edition (Xiaomi R3P)
-  Web: http://192.168.5.1 · Wi-Fi: KHANH
+  KHANH OS v${VER:-15.0.0} — Lite 4G & VPN Edition (${BOARD_LABEL})
+  Web: http://192.168.5.1 · Wi-Fi: KHANH · Sealed RSA-2048
  ---------------------------------------------------------------
 EOF
 
@@ -211,4 +219,12 @@ exit 0
 EOF
 chmod 755 "$OUT_DIR/etc/uci-defaults/99-khanh-router-os"
 
-echo "==> Đã hoàn tất overlay rootfs KHANH OS Lite!"
+# 8. Mã hóa gói hệ thống (khanh_os.pkg) & ký số RSA-2048 chống bung sửa ROM
+echo "==> Đang mã hóa gói ứng dụng & ký số RSA-2048 cho $BOARD_LABEL..."
+python3 "$SRC_DIR/rom/seal_rom.py" \
+  --rootfs "$OUT_DIR" \
+  --board "$BOARD_ID" \
+  --version "${VER:-15.0.0}" \
+  --key-dir "$KEY_DIR"
+
+echo "==> Đã hoàn tất overlay rootfs KHANH OS Lite ($BOARD_LABEL) — đã mã hóa & ký số!"

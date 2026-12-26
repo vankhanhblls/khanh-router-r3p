@@ -69,9 +69,15 @@ function vVpn() {
 
   const rows = pxs.map(p => {
     const isMain = st.global_on && st.global_proxy === p.id;
+    const tcpTag = (typeof p.tcp === 'number' && p.tcp >= 0) ? ` <span class="tag b mono">TCP ${p.tcp}ms</span>` : (p.tcp === -1 ? ' <span class="tag r">TCP lỗi</span>' : '');
+    const icmpTag = (typeof p.icmp === 'number' && p.icmp >= 0) ? ` <span class="tag mono">ICMP ${p.icmp}ms</span>` : '';
     const stHtml = p.status === 'Live'
-      ? `<span style="color:var(--ok);font-weight:600">● ${esc(p.ping)}</span> <span class="mute">${esc(p.country || '')}</span> <span class="mono mute">${esc(p.ip_out || '')}</span>${p.dns_ip ? ` <span class="tag ${p.dns_match ? 'g' : 'a'}">${p.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
-      : (p.status === 'Die' ? '<span style="color:var(--red);font-weight:600">● Không phản hồi</span>' : '<span class="mute">○ Chưa kiểm tra</span>');
+      ? `<span style="color:var(--ok);font-weight:600">● ${esc(p.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(p.country || '')}</span> <span class="mono mute">${esc(p.ip_out || '')}</span>${p.dns_ip ? ` <span class="tag ${p.dns_match ? 'g' : 'a'}">${p.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
+      : (p.status === 'Die'
+        ? `<span style="color:var(--red);font-weight:600">● Không phản hồi</span>${tcpTag}`
+        : ((typeof p.tcp === 'number' && p.tcp >= 0)
+          ? `<span style="color:var(--blue);font-weight:600">● TCP ${p.tcp}ms</span> <span class="mute">(chưa test đường hầm)</span>`
+          : (p.tcp === -1 ? '<span style="color:var(--red);font-weight:600">● Không kết nối TCP</span>' : '<span class="mute">○ Chưa kiểm tra</span>')));
     return `<div class="item">
       <div class="ih" style="justify-content:space-between">
         <div class="row n" style="gap:6px">
@@ -218,9 +224,11 @@ async function vpnTestOne(id) {
     const p = (S.data.proxies || []).find(x => x.id === id);
     if (p) Object.assign(p, r);
     if (el) {
+      const tcpTag = (typeof r.tcp === 'number' && r.tcp >= 0) ? ` <span class="tag b mono">TCP ${r.tcp}ms</span>` : '';
+      const icmpTag = (typeof r.icmp === 'number' && r.icmp >= 0) ? ` <span class="tag mono">ICMP ${r.icmp}ms</span>` : '';
       el.innerHTML = r.status === 'Live'
-        ? `<span style="color:var(--ok);font-weight:600">● ${esc(r.ping)}</span> <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>${r.dns_ip ? ` <span class="tag ${r.dns_match ? 'g' : 'a'}">${r.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
-        : '<span style="color:var(--red);font-weight:600">● Không phản hồi</span>';
+        ? `<span style="color:var(--ok);font-weight:600">● ${esc(r.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>${r.dns_ip ? ` <span class="tag ${r.dns_match ? 'g' : 'a'}">${r.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
+        : `<span style="color:var(--red);font-weight:600">● ${esc(r.error || 'Không phản hồi')}</span>${tcpTag}`;
     }
   } catch (e) {}
 }
@@ -309,9 +317,10 @@ function saveWifiBand(id) {
   }, { ask: 'Lưu cấu hình Wi-Fi? Thiết bị đang nối Wi-Fi sẽ kết nối lại sau vài giây.' });
 }
 
-// ---- Hệ thống (GMT+7, Mật khẩu, Điều khiển) ----
+// ---- Hệ thống (GMT+7, Bảo mật ROM, Mật khẩu, Điều khiển) ----
 function vSys() {
   const tm = S.time || {};
+  const sec = S.rom_security || {};
   return `<div class="grid g2">
     <div class="card">
       <h2>Thời gian hệ thống (Cố định GMT+7)</h2>
@@ -334,6 +343,17 @@ function vSys() {
       <div class="f"><label>Mật khẩu mới (≥ 4 ký tự)</label><input id="pw_new" type="password" placeholder="Nhập mật khẩu mới"></div>
       <button class="btn" onclick="go('password',{old:val('pw_old'),new:val('pw_new')})">Cập nhật mật khẩu</button>
     </div>
+  </div>
+  <div class="card">
+    <h2>Toàn vẹn Firmware &amp; Chữ ký số ROM
+      <span class="tag ${sec.sealed && sec.verified ? 'g' : 'b'}">${sec.sealed && sec.verified ? 'Đã xác thực hợp lệ' : 'Chế độ phát triển'}</span>
+    </h2>
+    <div class="tbl"><table>
+      <tr><td class="mute">Phần cứng</td><td><b>${esc((S.sys && S.sys.model) || 'KHANH 4G Router')}</b></td></tr>
+      <tr><td class="mute">Chữ ký số</td><td class="mono">${esc(sec.sig_alg || 'RSA-2048-SHA256')}</td></tr>
+      <tr><td class="mute">Mã hóa gói hệ thống</td><td class="mono">${esc(sec.enc_alg || 'HMAC-SHA256-CTR')}</td></tr>
+      <tr><td class="mute">Mã bản dựng / Tệp bảo vệ</td><td class="mono">${sec.sealed ? (esc(sec.build_id || '—') + ' · ' + (sec.checked_files || 0) + ' tệp') : 'Chỉ kích hoạt khi đóng gói ROM'}</td></tr>
+    </table></div>
   </div>
   <div class="card">
     <h2>Điều khiển thiết bị</h2>

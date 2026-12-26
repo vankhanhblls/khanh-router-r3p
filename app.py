@@ -16,6 +16,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from core.config import CHANGELOG, DATA_DIR, VERSION  # noqa: E402
+from core.integrity import verify_runtime_integrity  # noqa: E402
 from core.shell import log, port_free  # noqa: E402
 from core.store import boot_secret  # noqa: E402
 from core.time_sync import enforce_gmt7  # noqa: E402
@@ -25,11 +26,12 @@ from workers.runner import start_all_workers  # noqa: E402
 
 
 def create_app():
+    verify_runtime_integrity(strict=True)
     enforce_gmt7()
     app = Flask(
         __name__,
-        static_folder=os.path.join(_ROOT, 'static'),
-        template_folder=os.path.join(_ROOT, 'templates'),
+        static_folder=None,
+        template_folder=None,
     )
     app.secret_key = boot_secret()
     app.config.update(
@@ -86,6 +88,7 @@ if __name__ == '__main__':
         os.nice(5)
     except Exception:
         pass
+    verify_runtime_integrity(strict=True)
     enforce_gmt7()
     start_all_workers()
     run_server()

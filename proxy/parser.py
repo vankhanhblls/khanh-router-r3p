@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -10,11 +11,12 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from core.config import HOST_RE, PTYPES
-from core.shell import pick_free_port
+from core.config import HOST_RE, IP_RE, PTYPES
+from core.shell import pick_free_port, run
 from core.store import load_proxy_data, save_proxy_data, valid_proxy
 
 SMART_ROUTE = {"id": "", "name": "Trực tiếp", "t": 0}
+_DNS_RESOLVE_CACHE = {}
 
 
 def b64decode_pad(s):
@@ -30,14 +32,14 @@ def _flag(v):
     return str(v).lower() in ('1', 'true', 'yes', 'on')
 
 
-def build_outbound(p, tag, mux=False):
+def build_outbound(p, tag, mux=False, compat=False):
     t, ip, port = p['type'].lower(), p['ip'], int(p['port'])
 
     if t in ('vmess', 'vless'):
         u = p.get('uuid', p.get('user', ''))
         if t == 'vless':
             user = {"id": u, "encryption": "none"}
-            if p.get('flow'):
+            if p.get('flow') and not compat:
                 user['flow'] = p['flow']
         else:
             user = {"id": u, "alterId": int(p.get('alterId') or 0), "security": p.get('scy') or 'auto'}
@@ -69,12 +71,12 @@ def build_outbound(p, tag, mux=False):
 
         sni = (p.get('sni') or '').strip() or host
         if sec == 'tls':
-            tls = {"allowInsecure": _flag(p['insecure']) if 'insecure' in p else True}
+            tls = {"allowInsecure": True if compat else (_flag(p['insecure']) if 'insecure' in p else True)}
             if sni:
                 tls['serverName'] = sni
-            if p.get('fp'):
+            if p.get('fp') and not compat:
                 tls['fingerprint'] = p['fp']
-            if p.get('alpn'):
+            if p.get('alpn') and not compat:
                 tls['alpn'] = [x for x in p['alpn'].split(',') if x]
             ss['security'], ss['tlsSettings'] = 'tls', tls
         elif sec == 'reality':
@@ -86,9 +88,12 @@ def build_outbound(p, tag, mux=False):
                 "shortId": p.get('sid', ''),
                 "spiderX": p.get('spx', ''),
             }
-        ss.setdefault('sockopt', {}).update({"tcpNoDelay": True, "tcpFastOpen": True, "tcpKeepAliveInterval": 30})
+        sockopt = {"tcpNoDelay": True, "tcpKeepAliveInterval": 30}
+        if not compat:
+            sockopt["tcpFastOpen"] = True
+        ss.setdefault('sockopt', {}).update(sockopt)
         o['streamSettings'] = ss
-        if mux and not p.get('flow') and net not in ('grpc', 'h2', 'http', 'xhttp'):
+        if mux and not compat and not p.get('flow') and net not in ('grpc', 'h2', 'http', 'xhttp'):
             o['mux'] = {"enabled": True, "concurrency": 8}
         return o
 
@@ -96,36 +101,157 @@ def build_outbound(p, tag, mux=False):
     srv = {"address": ip, "port": port}
     if u and pw:
         srv["users"] = [{"user": u, "pass": pw}]
+    sockopt = {"tcpNoDelay": True, "tcpKeepAliveInterval": 30}
+    if not compat:
+        sockopt["tcpFastOpen"] = True
     o = {
         "protocol": 'socks' if 'socks' in t else 'http',
         "tag": tag,
         "settings": {"servers": [srv]},
-        "streamSettings": {"sockopt": {"tcpNoDelay": True, "tcpFastOpen": True, "tcpKeepAliveInterval": 30}},
+        "streamSettings": {"sockopt": sockopt},
     }
     if t == 'https':
         o['streamSettings']['security'] = 'tls'
     return o
 
 
-def tcp_ping(ip, port, to=3):
-    t = time.time()
+def _udp_dns_a_query(host, dns_server='1.1.1.1', timeout=1.5):
+    """Phân giải bản ghi A (IPv4) trực tiếp qua UDP port 53 (dự phòng khi /etc/resolv.conf lỗi)."""
     try:
-        with socket.create_connection((ip, int(port)), timeout=to):
-            pass
-        return int((time.time() - t) * 1000)
+        tid = random.randint(1, 65535).to_bytes(2, 'big')
+        qname = b''.join(bytes([len(p)]) + p.encode('ascii') for p in host.strip('.').split('.') if p) + b'\x00'
+        pkt = tid + b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' + qname + b'\x00\x01\x00\x01'
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(timeout)
+        try:
+            s.sendto(pkt, (dns_server, 53))
+            resp, _ = s.recvfrom(512)
+        finally:
+            s.close()
+        if len(resp) < 12 or resp[:2] != tid:
+            return ''
+        qd = int.from_bytes(resp[4:6], 'big')
+        an = int.from_bytes(resp[6:8], 'big')
+        i = 12
+        for _ in range(qd):
+            while i < len(resp) and resp[i] != 0:
+                if resp[i] & 0xC0 == 0xC0:
+                    i += 2
+                    break
+                i += resp[i] + 1
+            else:
+                i += 1
+            i += 4
+        for _ in range(an):
+            if i >= len(resp):
+                break
+            if resp[i] & 0xC0 == 0xC0:
+                i += 2
+            else:
+                while i < len(resp) and resp[i] != 0:
+                    i += resp[i] + 1
+                i += 1
+            if i + 10 > len(resp):
+                break
+            rtype = int.from_bytes(resp[i:i + 2], 'big')
+            rdlen = int.from_bytes(resp[i + 8:i + 10], 'big')
+            if rtype == 1 and rdlen == 4 and i + 14 <= len(resp):
+                return '.'.join(str(b) for b in resp[i + 10:i + 14])
+            i += 10 + rdlen
+    except Exception:
+        pass
+    return ''
+
+
+def resolve_host_ipv4(host):
+    """Phân giải tên miền ưu tiên IPv4 (tránh treo IPv6 trên 4G OpenWrt), tự dự phòng DNS 1.1.1.1/8.8.8.8."""
+    h = str(host or '').strip()
+    if not h:
+        return ''
+    if IP_RE.match(h):
+        return h
+    now = time.time()
+    cached = _DNS_RESOLVE_CACHE.get(h)
+    if cached and cached[0] > now:
+        return cached[1]
+    ip = ''
+    try:
+        infos = socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM)
+        if infos:
+            ip = infos[0][4][0]
+    except Exception:
+        ip = ''
+    if not ip:
+        for dns_srv in ('1.1.1.1', '8.8.8.8', '9.9.9.9'):
+            ip = _udp_dns_a_query(h, dns_srv, timeout=1.5)
+            if ip:
+                break
+    if ip:
+        _DNS_RESOLVE_CACHE[h] = (now + 120.0, ip)
+    return ip
+
+
+def tcp_ping(ip, port, to=4.0):
+    """Đo độ trễ TCP thực (ưu tiên IPv4, tự dự phòng DNS 1.1.1.1, chỉ tính thời gian bắt tay TCP)."""
+    try:
+        pt = int(port)
     except Exception:
         return -1
+    resolved = resolve_host_ipv4(ip)
+    target = resolved or str(ip or '').strip()
+    if not target:
+        return -1
+    t = time.time()
+    sock = None
+    try:
+        if IP_RE.match(target):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(to)
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except Exception:
+                pass
+            sock.connect((target, pt))
+        else:
+            sock = socket.create_connection((target, pt), timeout=to)
+        return max(1, int((time.time() - t) * 1000))
+    except Exception:
+        return -1
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
 
 
-def tcp_all(ids=None, allow_relay=True):
-    """TCP ping tất cả (hoặc danh sách `ids`) server Proxy/VPN.
-    Nếu không có WAN hoặc có server lỗi khi ping trực tiếp -> tự động tìm 1 Proxy/VPN đang sống
-    và TCP ping những server lỗi xuyên qua relay đó!
-    """
+def icmp_ping(host, timeout=2):
+    """Đo độ trễ ICMP tới máy chủ VPN/Proxy (trả về ms hoặc -1 nếu server chặn ICMP)."""
+    target = resolve_host_ipv4(host) or str(host or '').strip()
+    if not target or not HOST_RE.match(target):
+        return -1
+    if not shutil.which('ping'):
+        return -1
+    try:
+        if os.name == 'nt':
+            out = run(['ping', '-n', '1', '-w', str(int(timeout * 1000)), target], timeout + 2)
+        else:
+            out = run(['ping', '-c', '1', '-W', str(max(1, int(timeout))), target], timeout + 2)
+        m = re.search(r'time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms', out, re.I)
+        if m:
+            return max(1, int(round(float(m.group(1)))))
+    except Exception:
+        pass
+    return -1
+
+
+def tcp_all(ids=None, allow_relay=False):
+    """TCP ping tất cả (hoặc danh sách `ids`) server Proxy/VPN trực tiếp qua đường truyền hiện tại."""
     d = load_proxy_data()
     items = [p for p in d['proxies'] if ids is None or p['id'] in ids]
-    with ThreadPoolExecutor(24) as ex:
-        res = list(ex.map(lambda p: tcp_ping(p['ip'], p['port']), items))
+    workers = max(1, min(10, len(items)))
+    with ThreadPoolExecutor(workers) as ex:
+        res = list(ex.map(lambda p: tcp_ping(p['ip'], p['port'], to=4.0), items))
 
     direct_alive_ids = [p['id'] for p, ms in zip(items, res) if ms >= 0]
     failed_items = [p for p, ms in zip(items, res) if ms < 0]
@@ -147,6 +273,8 @@ def tcp_all(ids=None, allow_relay=True):
         if ms >= 0:
             m[pid]['tcp'] = ms
             m[pid]['tcp_via'] = ''
+            if m[pid].get('status') != 'Live':
+                m[pid]['ping'] = f"{ms}ms"
         elif pid in relay_map and relay_map[pid] >= 0:
             m[pid]['tcp'] = relay_map[pid]
             m[pid]['tcp_via'] = relay_name
@@ -158,29 +286,61 @@ def tcp_all(ids=None, allow_relay=True):
 
 
 def proxy_session(p):
-    """Tạo tunnel cục bộ tạm cho 1 proxy (không đụng dải cổng 10000-29999 của proxy định tuyến)."""
-    from proxy.xray_mgr import xray_bin, xray_cmd
+    """Tạo tunnel cục bộ tạm cho 1 proxy (không đụng dải cổng 10000-29999 của proxy định tuyến).
+    Tự phân giải IPv4 nếu DNS hệ thống lỗi, và tự hạ tương thích Xray nếu bản OpenWrt cũ từ chối field mới.
+    """
+    from proxy.xray_mgr import _test_xray_config, xray_bin, xray_cmd
 
     t, u, pw, q = p['type'].lower(), p.get('user', ''), p.get('pass', ''), urllib.parse.quote
+    eff = dict(p)
+    orig_host = str(p.get('ip', '')).strip()
+    resolved_ip = resolve_host_ipv4(orig_host)
+    if resolved_ip and resolved_ip != orig_host:
+        eff['ip'] = resolved_ip
+        if t in ('vmess', 'vless'):
+            if not eff.get('sni'):
+                eff['sni'] = eff.get('host') or orig_host
+            if not eff.get('host') and (eff.get('network') or '').lower() in ('ws', 'h2', 'http', 'httpupgrade', 'xhttp'):
+                eff['host'] = orig_host
+
     if t in ('vmess', 'vless'):
         if not xray_bin():
-            raise RuntimeError('Chưa cài xray-core')
+            raise RuntimeError('Chưa cài đặt nhân định tuyến Xray')
         port = pick_free_port(32000, 45000, '127.0.0.1')
         path = f'/tmp/.khanh_tun_{os.getpid()}_{port}.json'
-        conf = {
-            "log": {"loglevel": "none"},
-            "inbounds": [{"port": port, "listen": "127.0.0.1", "protocol": "http"}],
-            "outbounds": [build_outbound(p, 'tun')],
-        }
-        with open(path, 'w') as f:
-            json.dump(conf, f)
+        err_path = f'/tmp/.khanh_tun_{os.getpid()}_{port}.err'
+
+        chosen_conf = None
+        last_err = ''
+        for compat in (False, True):
+            conf = {
+                "log": {"loglevel": "error"},
+                "inbounds": [{"port": port, "listen": "127.0.0.1", "protocol": "http"}],
+                "outbounds": [build_outbound(eff, 'tun', compat=compat)],
+            }
+            with open(path, 'w') as f:
+                json.dump(conf, f)
+            ok_t, out_t = _test_xray_config(path)
+            if ok_t:
+                chosen_conf = conf
+                break
+            last_err = out_t[-180:] if out_t else 'Cấu hình Xray không tương thích'
+        if chosen_conf is None:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            raise RuntimeError(f"Cấu hình VPN không tương thích: {last_err}")
+
         env = {**os.environ, "GOGC": "20"}
+        ef = open(err_path, 'wb')
         proc = subprocess.Popen(
             xray_cmd(path, test=False),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=ef,
+            stderr=ef,
             env=env,
         )
+        ef.close()
         ready = False
         for _ in range(65):
             if proc.poll() is not None:
@@ -201,21 +361,30 @@ def proxy_session(p):
                 proc.wait(timeout=1)
             except Exception:
                 pass
-            try:
-                os.remove(path)
-            except Exception:
-                pass
+            for fp in (path, err_path):
+                try:
+                    os.remove(fp)
+                except Exception:
+                    pass
 
         if not ready:
+            detail = ''
+            try:
+                with open(err_path, 'r', encoding='utf-8', errors='ignore') as f:
+                    detail = ' '.join(f.read().strip().splitlines()[-2:])[:160]
+            except Exception:
+                pass
             done()
-            raise RuntimeError(f"Xray không mở được cổng tunnel cho {p.get('name', p.get('id', ''))}")
+            raise RuntimeError(f"Xray không mở được cổng tunnel cho {p.get('name', p.get('id', ''))}" + (f": {detail}" if detail else ""))
 
         return ['-x', f'http://127.0.0.1:{port}'], done
+
+    host_use = eff['ip']
     if t.startswith('socks'):
         auth = f"{q(u)}:{q(pw)}@" if u and pw else ""
-        return ['-x', f"{'socks5h' if t == 'socks5' else 'socks4'}://{auth}{p['ip']}:{p['port']}"], (lambda: None)
+        return ['-x', f"{'socks5h' if t == 'socks5' else 'socks4a'}://{auth}{host_use}:{p['port']}"], (lambda: None)
     return (
-        ['-x', f"{'https' if t == 'https' else 'http'}://{p['ip']}:{p['port']}"]
+        ['-x', f"{'https' if t == 'https' else 'http'}://{host_use}:{p['port']}"]
         + (['-U', f'{u}:{pw}'] if u and pw else []),
         (lambda: None),
     )
@@ -294,7 +463,7 @@ def parse_link(line):
             "sni": str(v.get('sni') or host),
             "fp": str(v.get('fp') or ''),
             "alpn": str(v.get('alpn') or ''),
-            "insecure": "0",
+            "insecure": "0" if str(v.get('allowInsecure', '')).lower() in ('0', 'false') else "1",
         }
     if line.startswith('vless://'):
         u = urllib.parse.urlsplit(line)
@@ -317,7 +486,7 @@ def parse_link(line):
             "sid": q.get('sid', ''),
             "spx": q.get('spx', ''),
             "alpn": q.get('alpn', ''),
-            "insecure": "1" if q.get('allowInsecure') == '1' or q.get('insecure') == '1' else "0",
+            "insecure": "0" if (q.get('allowInsecure') == '0' or q.get('insecure') == '0') else "1",
         }
     return None
 

@@ -261,17 +261,53 @@ def act_wan(d):
     return good("Đã chuyển sang đầu vào WAN " + pr.upper() + ", đang kết nối…")
 
 
+def get_board_model():
+    """Đọc tên phần cứng thực tế (Xiaomi Mi Router 3 Pro / Xiaomi Mi Router 3G / ...)."""
+    for p in ('/tmp/sysinfo/model', '/proc/device-tree/model'):
+        if os.path.exists(p):
+            try:
+                v = open(p, 'rb').read().replace(b'\x00', b'').decode('utf-8', 'ignore').strip()
+                if v:
+                    return v
+            except Exception:
+                pass
+    return 'KHANH 4G Router'
+
+
+def _detect_usb_net_iface():
+    """Tìm giao diện mạng USB RNDIS/CDC-Ether/HiLink (usb0, eth1...) nếu đang cắm."""
+    try:
+        for n in sorted(os.listdir('/sys/class/net')):
+            if n.startswith('usb') or (n.startswith('eth') and n not in ('eth0',)):
+                lp = os.path.realpath(f'/sys/class/net/{n}/device')
+                if '/usb' in lp or n.startswith('usb'):
+                    return n
+    except Exception:
+        pass
+    return ''
+
+
 def act_wan_mode(d):
-    """Chủ động chọn phương thức kết nối Internet ưu tiên: Card 4G, USB 4G, WAN DHCP hoặc WAN PPPoE."""
+    """Chủ động chọn phương thức kết nối Internet ưu tiên:
+    Card 4G (card4g), USB 4G (usb4g), USB Tethering (usb_tether), WAN DHCP (dhcp) hoặc WAN PPPoE (pppoe).
+    """
     from proxy.engine import reapply_later
 
     mode = str(d.get('mode', '')).strip().lower()
-    if mode not in ('card4g', 'usb4g', 'dhcp', 'pppoe'):
+    if mode not in ('card4g', 'usb4g', 'usb_tether', 'dhcp', 'pppoe'):
         return bad("Phương thức kết nối không hợp lệ")
 
     pd = load_proxy_data()
     pd['settings']['internet_mode'] = mode
     save_proxy_data(pd)
+
+    MODE_LABELS = {
+        'card4g': 'Card 4G / 5G (MBIM / QMI)',
+        'usb4g': 'USB 4G (Dongle / HiLink / NCM)',
+        'usb_tether': 'USB Tethering (Chia sẻ mạng USB)',
+        'dhcp': 'WAN DHCP (Cáp mạng)',
+        'pppoe': 'WAN PPPoE (Cáp quang)',
+    }
 
     if mode in ('dhcp', 'pppoe'):
         if mode == 'pppoe' and not uci('get', 'network.wan.username'):
@@ -285,23 +321,35 @@ def act_wan_mode(d):
         uci('commit', 'network')
         later("ifdown wwan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wan", 1)
         reapply_later(18)
-        return good(f"Đã chọn đầu vào Internet: WAN {mode.upper()}")
+        return good(f"Đã chuyển đầu vào Internet sang {MODE_LABELS[mode]}")
 
-    # Chế độ Card 4G hoặc USB 4G: ưu tiên wwan làm đường mạng chính (metric=10), hạ WAN cáp xuống dự phòng
+    # Chế độ Card 4G, USB 4G hoặc USB Tethering: ưu tiên wwan làm đường mạng chính (metric=10)
     if uci('get', 'network.wan') == 'interface':
         uci('set', 'network.wan.metric=50')
         uci('set', 'network.wan.defaultroute=0')
+
+    if mode == 'usb_tether':
+        udev = _detect_usb_net_iface() or 'usb0'
+        uci('set', 'network.wwan=interface')
+        uci('set', 'network.wwan.proto=dhcp')
+        uci('set', f'network.wwan.device={udev}')
+        uci('set', f'network.wwan.ifname={udev}')
+        uci('set', 'network.wwan.metric=10')
+        uci('set', 'network.wwan.defaultroute=1')
+        uci('commit', 'network')
+        later("ifdown wan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wwan", 1)
+        reapply_later(18)
+        return good(f"Đã chuyển sang {MODE_LABELS[mode]} ({udev})")
+
     if uci('get', 'network.wwan') == 'interface':
         uci('set', 'network.wwan.metric=10')
         uci('set', 'network.wwan.defaultroute=1')
         uci('commit', 'network')
         later("ifdown wan 2>/dev/null; /etc/init.d/network reload; sleep 1; ifup wwan", 1)
         reapply_later(18)
-        label = 'Card 4G' if mode == 'card4g' else 'USB 4G'
-        return good(f"Đã chọn đầu vào Internet ưu tiên: {label}")
+        return good(f"Đã chọn đầu vào Internet ưu tiên: {MODE_LABELS[mode]}")
     uci('commit', 'network')
-    label = 'Card 4G' if mode == 'card4g' else 'USB 4G'
-    return good(f"Đã chọn chế độ {label} — hãy kiểm tra cấu hình và bấm Lưu & Kết nối 4G")
+    return good(f"Đã chọn chế độ {MODE_LABELS[mode]} — hãy kiểm tra cấu hình và bấm Lưu & Kết nối 4G")
 
 
 def act_lan(d):
