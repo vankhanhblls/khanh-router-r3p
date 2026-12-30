@@ -794,13 +794,127 @@ class TestKhanhOsLite(unittest.TestCase):
         save_proxy_data(migrated)
         self.assertEqual(load_proxy_data()['settings']['udp_mode'], 'direct')
 
-        # 5. Kiểm tra gói TPROXY có mặt trong CI build R3P & R3G, sysctl UDP timeout, và UI có lựa chọn TPROXY
+        # 5. Kiểm tra gói TPROXY có mặt trong CI build các dòng máy, sysctl UDP timeout, và UI có lựa chọn TPROXY
         wf = pathlib.Path(ROOT, '.github', 'workflows', 'build-r3p-rom.yml').read_text(encoding='utf-8')
-        self.assertEqual(wf.count('iptables-mod-tproxy kmod-ipt-tproxy'), 2)
+        self.assertGreaterEqual(wf.count('iptables-mod-tproxy kmod-ipt-tproxy'), 2)
         prep = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
         self.assertIn('nf_conntrack_udp_timeout = 60', prep)
         ui_vpn = pathlib.Path(ROOT, 'static', 'js', 'views_vpn_net.js').read_text(encoding='utf-8')
         self.assertIn('value="tproxy"', ui_vpn)
+
+    def test_14_multi_model_ota_detection_and_build_matrix(self):
+        """Kiểm tra v15.4.0: Build đa dòng máy (Xiaomi, Newifi, JCG, HiWiFi, x86/x64 BIOS+UEFI, ARM64)
+        và OTA tự nhận diện đúng bo mạch + định dạng .bin / .img.gz ngay trong Cài đặt.
+        """
+        import hashlib
+        import json
+        import core.updater as upd
+        import network.system_info as si
+        import proxy.smart_egress as se
+
+        # 1. Kiểm tra nhận diện bo mạch qua rom.manifest (kể cả x86_64 BIOS vs UEFI!)
+        with patch.object(upd, '_manifest_board_id', return_value='newifi-d2'):
+            self.assertEqual(upd.detect_board_id(), 'newifi-d2')
+        with patch.object(upd, '_manifest_board_id', return_value='redmi-ac2100'):
+            self.assertEqual(upd.detect_board_id(), 'redmi-ac2100')
+        with patch.object(upd, '_manifest_board_id', return_value='x86-64'), \
+             patch.object(upd, '_is_uefi_boot', return_value=False):
+            self.assertEqual(upd.detect_board_id(), 'x86-64')
+        with patch.object(upd, '_manifest_board_id', return_value='x86-64'), \
+             patch.object(upd, '_is_uefi_boot', return_value=True):
+            self.assertEqual(upd.detect_board_id(), 'x86-64-efi')
+        with patch.object(upd, '_manifest_board_id', return_value='x86-32'), \
+             patch.object(upd, '_is_uefi_boot', return_value=True):
+            self.assertEqual(upd.detect_board_id(), 'x86-32-efi')
+
+        # 2. Kiểm tra fallback nhận diện theo model / platform.machine() khi không có rom.manifest
+        with patch.object(upd, '_manifest_board_id', return_value=''), \
+             patch('os.path.exists', return_value=False), \
+             patch.object(si, 'get_board_model', return_value='Newifi D2'):
+            self.assertEqual(upd.detect_board_id(), 'newifi-d2')
+        with patch.object(upd, '_manifest_board_id', return_value=''), \
+             patch('os.path.exists', return_value=False), \
+             patch.object(si, 'get_board_model', return_value='Xiaomi Redmi Router AC2100'):
+            self.assertEqual(upd.detect_board_id(), 'redmi-ac2100')
+        with patch.object(upd, '_manifest_board_id', return_value=''), \
+             patch('os.path.exists', return_value=False), \
+             patch.object(si, 'get_board_model', return_value='Xiaomi Mi Router AC2100'):
+            self.assertEqual(upd.detect_board_id(), 'mi-ac2100')
+        with patch.object(upd, '_manifest_board_id', return_value=''), \
+             patch('os.path.exists', return_value=False), \
+             patch.object(si, 'get_board_model', return_value='Intel NUC'), \
+             patch('platform.machine', return_value='x86_64'), \
+             patch.object(upd, '_is_uefi_boot', return_value=True):
+            self.assertEqual(upd.detect_board_id(), 'x86-64-efi')
+
+        # 3. Kiểm tra _select_board_assets() chọn ĐÚNG file .bin / .img.gz cho từng model (không nhầm BIOS/UEFI)
+        assets = [
+            {"name": "khanh-router-r3p-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/r3p.bin"},
+            {"name": "khanh-router-r3g-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/r3g.bin"},
+            {"name": "khanh-router-mi4-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/mi4.bin"},
+            {"name": "khanh-router-mi-ac2100-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/mi-ac2100.bin"},
+            {"name": "khanh-router-redmi-ac2100-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/redmi-ac2100.bin"},
+            {"name": "khanh-router-newifi-d2-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/d2.bin"},
+            {"name": "khanh-router-newifi-d1-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/d1.bin"},
+            {"name": "khanh-router-jcg-q20-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/q20.bin"},
+            {"name": "khanh-router-hiwifi-hc5962-v16.0.0-sysupgrade.bin", "size": 20000000, "browser_download_url": "https://x/b70.bin"},
+            {"name": "khanh-router-x86-64-v16.0.0-combined.img.gz", "size": 28000000, "browser_download_url": "https://x/x64.img.gz"},
+            {"name": "khanh-router-x86-64-v16.0.0-combined-efi.img.gz", "size": 29000000, "browser_download_url": "https://x/x64-efi.img.gz"},
+            {"name": "khanh-router-x86-32-v16.0.0-combined.img.gz", "size": 27000000, "browser_download_url": "https://x/x32.img.gz"},
+            {"name": "khanh-router-x86-32-v16.0.0-combined-efi.img.gz", "size": 28000000, "browser_download_url": "https://x/x32-efi.img.gz"},
+            {"name": "khanh-router-nanopi-r2s-v16.0.0-sysupgrade.img.gz", "size": 25000000, "browser_download_url": "https://x/r2s.img.gz"},
+            {"name": "khanh-router-rpi4-v16.0.0-sysupgrade.img.gz", "size": 26000000, "browser_download_url": "https://x/rpi4.img.gz"},
+            {"name": "SHA256SUMS.txt", "size": 1200, "browser_download_url": "https://x/SHA256SUMS.txt"},
+        ]
+        expected_map = {
+            'r3p': 'khanh-router-r3p-v16.0.0-sysupgrade.bin',
+            'r3g': 'khanh-router-r3g-v16.0.0-sysupgrade.bin',
+            'mi4': 'khanh-router-mi4-v16.0.0-sysupgrade.bin',
+            'mi-ac2100': 'khanh-router-mi-ac2100-v16.0.0-sysupgrade.bin',
+            'redmi-ac2100': 'khanh-router-redmi-ac2100-v16.0.0-sysupgrade.bin',
+            'newifi-d2': 'khanh-router-newifi-d2-v16.0.0-sysupgrade.bin',
+            'newifi-d1': 'khanh-router-newifi-d1-v16.0.0-sysupgrade.bin',
+            'jcg-q20': 'khanh-router-jcg-q20-v16.0.0-sysupgrade.bin',
+            'hiwifi-hc5962': 'khanh-router-hiwifi-hc5962-v16.0.0-sysupgrade.bin',
+            'x86-64': 'khanh-router-x86-64-v16.0.0-combined.img.gz',
+            'x86-64-efi': 'khanh-router-x86-64-v16.0.0-combined-efi.img.gz',
+            'x86-32': 'khanh-router-x86-32-v16.0.0-combined.img.gz',
+            'x86-32-efi': 'khanh-router-x86-32-v16.0.0-combined-efi.img.gz',
+            'nanopi-r2s': 'khanh-router-nanopi-r2s-v16.0.0-sysupgrade.img.gz',
+            'rpi4': 'khanh-router-rpi4-v16.0.0-sysupgrade.img.gz',
+        }
+        for bid, want_fn in expected_map.items():
+            sel, sha_a, _, _ = upd._select_board_assets(assets, bid)
+            self.assertIsNotNone(sel, f'Không chọn được asset cho {bid}')
+            self.assertEqual(sel['name'], want_fn, f'Sai asset cho {bid}')
+            self.assertIsNotNone(sha_a)
+
+        # 4. Kiểm tra OTA check trên x86_64 UEFI (.img.gz)
+        ota_db = os.path.join(self.tmp.name, 'ota_x64.json')
+        fake_sha = hashlib.sha256(b'x86-64-efi-test').hexdigest()
+        fake_rel = {"tag_name": "v16.0.0", "published_at": "2026-12-30T12:00:00Z", "assets": assets}
+        with patch.object(upd, 'OTA_DB', ota_db), \
+             patch.object(upd, 'detect_board_id', return_value='x86-64-efi'), \
+             patch.object(se, 'smart_fetch', side_effect=[
+                 (json.dumps(fake_rel).encode('utf-8'), 'Trực tiếp'),
+                 (f"{fake_sha}  khanh-router-x86-64-v16.0.0-combined-efi.img.gz\n".encode('utf-8'), 'Trực tiếp'),
+             ]):
+            r = upd.act_ota_check({})
+            self.assertTrue(r['ok'])
+            self.assertTrue(r['ota']['has_update'])
+            self.assertEqual(r['ota']['board'], 'x86-64-efi')
+            self.assertEqual(r['ota']['asset_name'], 'khanh-router-x86-64-v16.0.0-combined-efi.img.gz')
+
+        # 5. Kiểm tra CI workflow chứa đủ toàn bộ dòng máy & ký cả .bin lẫn .img.gz
+        wf = pathlib.Path(ROOT, '.github', 'workflows', 'build-r3p-rom.yml').read_text(encoding='utf-8')
+        for tok in (
+            'xiaomi_mi-router-3-pro', 'xiaomi_mi-router-3g', 'xiaomi_mi-router-4',
+            'xiaomi_mi-router-ac2100', 'xiaomi_redmi-router-ac2100',
+            'd-team_newifi-d2', 'lenovo_newifi-d1', 'jcg_q20', 'hiwifi_hc5962',
+            'x86-64', 'x86-32', 'friendlyarm_nanopi-r2s', 'rpi-4',
+            '*.bin "$OUT"/*.img.gz', 'sha256sum *.bin *.img.gz',
+        ):
+            self.assertIn(tok, wf)
 
 
 if __name__ == '__main__':

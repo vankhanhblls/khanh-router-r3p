@@ -1,8 +1,12 @@
 """Hệ thống kiểm tra & cập nhật firmware tự động / thủ công từ máy chủ (OTA).
 
-- Hỗ trợ đầy đủ cả Xiaomi R3P và Xiaomi R3G (tự nhận diện đúng bo mạch, tuyệt đối không nạp nhầm ảnh ROM).
+- Hỗ trợ đa dòng máy: Xiaomi (R3P, R3G, Mi4, Mi AC2100, Redmi AC2100), Newifi (D2, D1),
+  JCG Q20, HiWiFi HC5962, PC / Soft Router x86_64 & x86 32-bit (tự phân biệt Legacy BIOS vs UEFI),
+  NanoPi R2S và Raspberry Pi 4.
+- Tự nhận diện chính xác mã bo mạch (ưu tiên `rom.manifest` đã ký số + `/tmp/sysinfo/board_name` +
+  kiến trúc CPU & `/sys/firmware/efi`), tuyệt đối không nạp nhầm ảnh ROM.
 - Tự động đi trực tiếp hoặc qua VPN/Proxy đang sống (Smart Egress) nếu mạng 4G không có data nền.
-- Đối chiếu phiên bản, tải file .bin mới nhất từ máy chủ, kiểm tra chặt SHA-256 + chữ ký số (nếu có) +
+- Đối chiếu phiên bản, tải file `.bin` / `.img.gz` mới nhất từ máy chủ, kiểm tra chặt SHA-256 +
   kiểm tra tương thích phần cứng (`sysupgrade -T`) trước khi cập nhật.
 - Toàn bộ thông báo trả ra giao diện chỉ đề cập đến "máy chủ cập nhật" (100% độc lập thương hiệu).
 """
@@ -10,13 +14,14 @@
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import threading
 import time
 
-from core.config import DATA_DIR, LOCK, VERSION
+from core.config import DATA_DIR, DIR, LOCK, VERSION
 from core.shell import bad, good, later, log, run, run_cmd
 from core.store import write_private
 
@@ -25,6 +30,25 @@ _UPSTREAM_LATEST_API = "https://api.github.com/repos/vankhanhblls/khanh-router-r
 OTA_DB = os.path.join(DATA_DIR, 'ota.json')
 OTA_BIN_PATH = '/tmp/khanh_sysupgrade.bin'
 OTA_LOCK = threading.Lock()
+OTA_MAX_BYTES = 256 * 1024 * 1024
+
+KNOWN_BOARDS = {
+    'r3p': 'Xiaomi Mi Router 3 Pro (R3P)',
+    'r3g': 'Xiaomi Mi Router 3G (R3G)',
+    'mi4': 'Xiaomi Mi Router 4',
+    'mi-ac2100': 'Xiaomi Mi Router AC2100',
+    'redmi-ac2100': 'Xiaomi Redmi Router AC2100',
+    'newifi-d2': 'Newifi D2 (Newifi 3)',
+    'newifi-d1': 'Newifi D1',
+    'jcg-q20': 'JCG Q20',
+    'hiwifi-hc5962': 'HiWiFi HC5962 (B70)',
+    'x86-64': 'x86_64 (Legacy BIOS)',
+    'x86-64-efi': 'x86_64 (UEFI)',
+    'x86-32': 'x86 32-bit (Legacy BIOS)',
+    'x86-32-efi': 'x86 32-bit (UEFI)',
+    'nanopi-r2s': 'NanoPi R2S (ARM64)',
+    'rpi4': 'Raspberry Pi 4 (ARM64)',
+}
 
 OTA_STATE = {
     "status": "idle",        # idle | checking | available | up_to_date | downloading | verifying | flashing | error
@@ -50,32 +74,82 @@ OTA_STATE = {
 
 
 def parse_ver_tuple(v):
-    """Chuyển chuỗi phiên bản (vd 'v15.2.0-r3p-r3g' hoặc '15.2.0') thành tuple số (15, 2, 0)."""
+    """Chuyển chuỗi phiên bản (vd 'v15.4.0' hoặc 'v15.2.0-r3p-r3g') thành tuple số (15, 4, 0)."""
     m = re.search(r'(\d+)\.(\d+)(?:\.(\d+))?', str(v or ''))
     if not m:
         return (0, 0, 0)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
 
 
+def _is_uefi_boot():
+    return os.path.isdir('/sys/firmware/efi')
+
+
+def _manifest_board_id():
+    """Đọc mã bo mạch chính xác được nhúng lúc build trong `rom.manifest`."""
+    for p in (os.path.join(DIR, 'rom.manifest'), '/root/router_ui/rom.manifest'):
+        try:
+            if os.path.isfile(p):
+                with open(p, 'r', encoding='utf-8') as f:
+                    m = json.load(f)
+                b = str(m.get('board') or '').strip().lower()
+                if b:
+                    return b
+        except Exception:
+            continue
+    return ''
+
+
 def detect_board_id():
-    """Nhận diện chính xác mã bo mạch (`r3g` hoặc `r3p`) từ hệ thống phần cứng."""
+    """Nhận diện chính xác mã bo mạch cho toàn bộ hệ sinh thái KHANH OS:
+    Xiaomi (r3p, r3g, mi4, mi-ac2100, redmi-ac2100), Newifi (newifi-d2, newifi-d1),
+    JCG Q20, HiWiFi HC5962, x86_64/x86_32 (tự phân biệt BIOS/UEFI), NanoPi R2S, RPi4.
+    """
     from network.system_info import get_board_model
 
-    model = (get_board_model() or '').lower()
-    if ('3g' in model or 'r3g' in model) and ('3 pro' not in model and 'r3p' not in model):
-        return 'r3g'
-    if '3 pro' in model or 'r3p' in model:
-        return 'r3p'
-    # Kiểm tra thêm board_name của OpenWrt (/tmp/sysinfo/board_name)
+    # 1. Ưu tiên đọc board từ rom.manifest (chính xác 100% trên mọi bản ROM đã đóng gói!)
+    mb = _manifest_board_id()
+    if mb:
+        if mb in ('x86-64', 'x86-32'):
+            return f"{mb}-efi" if _is_uefi_boot() else mb
+        if mb in KNOWN_BOARDS:
+            return mb
+
+    # 2. Kiểm tra board_name chuẩn OpenWrt (/tmp/sysinfo/board_name) và tên model phần cứng
+    bn = ''
     try:
         if os.path.exists('/tmp/sysinfo/board_name'):
-            bn = open('/tmp/sysinfo/board_name', encoding='utf-8', errors='ignore').read().strip().lower()
-            if 'mi-router-3g' in bn or bn.endswith('3g'):
-                return 'r3g'
-            if 'mi-router-3-pro' in bn or 'r3p' in bn:
-                return 'r3p'
+            with open('/tmp/sysinfo/board_name', encoding='utf-8', errors='ignore') as f:
+                bn = f.read().strip().lower()
     except Exception:
         pass
+    model = (get_board_model() or '').lower()
+    probe = f"{bn} {model}"
+
+    patterns = (
+        ('redmi-ac2100', ('redmi-router-ac2100', 'redmi ac2100', 'redmi router ac2100')),
+        ('mi-ac2100', ('mi-router-ac2100', 'mi router ac2100', 'ac2100')),
+        ('r3p', ('mi-router-3-pro', 'mir3p', 'router 3 pro', 'r3p')),
+        ('r3g', ('mi-router-3g', 'mir3g', 'router 3g', 'r3g')),
+        ('mi4', ('mi-router-4', 'mi router 4')),
+        ('newifi-d2', ('newifi-d2', 'newifi d2', 'newifi 3', 'newifi3')),
+        ('newifi-d1', ('newifi-d1', 'newifi d1')),
+        ('jcg-q20', ('jcg,q20', 'jcg_q20', 'jcg q20')),
+        ('hiwifi-hc5962', ('hiwifi,hc5962', 'hiwifi_hc5962', 'hc5962')),
+        ('nanopi-r2s', ('nanopi-r2s', 'nanopi r2s')),
+        ('rpi4', ('raspberrypi,4', 'raspberry pi 4', 'rpi-4')),
+    )
+    for bid, toks in patterns:
+        if any(t in probe for t in toks):
+            return bid
+
+    # 3. Nhận diện PC / Mini PC / Máy ảo x86_64 & x86 32-bit
+    arch = (platform.machine() or '').lower()
+    if arch in ('x86_64', 'amd64'):
+        return 'x86-64-efi' if _is_uefi_boot() else 'x86-64'
+    if arch in ('i386', 'i486', 'i586', 'i686', 'x86'):
+        return 'x86-32-efi' if _is_uefi_boot() else 'x86-32'
+
     return 'r3p'
 
 
@@ -103,12 +177,14 @@ def save_ota_cfg(cfg):
 def get_ota_public_state():
     """Trả về trạng thái cập nhật sạch cho giao diện (tuyệt đối không lộ URL/tên máy chủ nội bộ)."""
     cfg = load_ota_cfg()
+    board = OTA_STATE['board'] or detect_board_id()
     return {
         "status": OTA_STATE['status'],
         "has_update": bool(OTA_STATE['has_update']),
         "current_ver": VERSION,
         "latest_ver": OTA_STATE['latest_ver'],
-        "board": OTA_STATE['board'] or detect_board_id(),
+        "board": board,
+        "board_label": KNOWN_BOARDS.get(board, board.upper()),
         "asset_name": OTA_STATE['asset_name'],
         "asset_size": OTA_STATE['asset_size'],
         "published_at": OTA_STATE['published_at'],
@@ -142,19 +218,46 @@ def _parse_sha256sums(raw_text, target_filename):
     return ''
 
 
+def _ota_tmp_path_for(filename):
+    low = str(filename or '').lower()
+    if low.endswith('.img.gz'):
+        return '/tmp/khanh_sysupgrade.img.gz'
+    if low.endswith('.img'):
+        return '/tmp/khanh_sysupgrade.img'
+    return OTA_BIN_PATH
+
+
+def _is_valid_fw_ext(filename):
+    low = str(filename or '').lower()
+    return low.endswith('.bin') or low.endswith('.img.gz') or low.endswith('.img')
+
+
 def _select_board_assets(assets, board_id):
-    """Chọn đúng tệp sysupgrade .bin và các tệp đối chiếu cho bo mạch hiện tại (`r3p` hoặc `r3g`)."""
+    """Chọn đúng tệp sysupgrade (`.bin` hoặc `.img.gz`) và tệp đối chiếu cho bo mạch hiện tại."""
+    bid = str(board_id or '').lower().strip()
     sysup = None
     sha_asset = None
     sig_asset = None
     pub_asset = None
-    want_prefix = f"khanh-router-{board_id}-"
+
+    if bid in ('x86-64-efi', 'x86-32-efi'):
+        base_bid = bid[:-4]
+        want_prefix = f"khanh-router-{base_bid}-"
+        want_suffixes = ('-combined-efi.img.gz',)
+    elif bid in ('x86-64', 'x86-32'):
+        want_prefix = f"khanh-router-{bid}-"
+        want_suffixes = ('-combined.img.gz',)
+    else:
+        want_prefix = f"khanh-router-{bid}-"
+        want_suffixes = ('-sysupgrade.bin', '-sysupgrade.img.gz')
 
     for a in (assets or []):
         name = str(a.get('name') or '')
         low = name.lower()
-        if low.startswith(want_prefix) and low.endswith('-sysupgrade.bin'):
-            sysup = a
+        if low.startswith(want_prefix) and any(low.endswith(sfx) for sfx in want_suffixes):
+            rest = low[len(want_prefix):]
+            if rest.startswith('v') or (rest and rest[0].isdigit()):
+                sysup = a
         elif name == 'SHA256SUMS.txt':
             sha_asset = a
         elif name == 'rom-signing-public.pem':
@@ -171,7 +274,7 @@ def _select_board_assets(assets, board_id):
 
 
 def check_server_update(force=False):
-    """Kiểm tra bản cập nhật mới nhất trên máy chủ, đối chiếu phiên bản & mã băm file .bin."""
+    """Kiểm tra bản cập nhật mới nhất trên máy chủ, đối chiếu phiên bản & mã băm file ROM."""
     from proxy.smart_egress import smart_fetch
 
     if OTA_STATE['busy'] and OTA_STATE['status'] in ('downloading', 'verifying', 'flashing'):
@@ -215,7 +318,7 @@ def check_server_update(force=False):
                         timeout_direct=10,
                         timeout_proxy=20,
                         min_size=32,
-                        max_size=100000,
+                        max_size=200000,
                     )
                     expected_sha = _parse_sha256sums(s_raw.decode('utf-8', 'ignore'), sysup['name'])
                 except Exception:
@@ -263,7 +366,7 @@ def check_server_update(force=False):
             return get_ota_public_state()
 
 
-def _download_file_smart(url, dest_path, expected_min_bytes=5 * 1024 * 1024, max_bytes=64 * 1024 * 1024):
+def _download_file_smart(url, dest_path, expected_min_bytes=5 * 1024 * 1024, max_bytes=OTA_MAX_BYTES):
     """Tải trực tiếp tệp nhị phân lớn xuống `dest_path` (stream qua curl, tự dự phòng VPN/Proxy nếu cần)."""
     from proxy.parser import proxy_session
     from proxy.smart_egress import discover_alive_proxies, wan_direct_healthy
@@ -271,7 +374,7 @@ def _download_file_smart(url, dest_path, expected_min_bytes=5 * 1024 * 1024, max
     if not shutil.which('curl'):
         raise RuntimeError('Thiết bị thiếu công cụ tải tệp hệ thống')
 
-    def _try_curl(proxy_args=None, timeout=180):
+    def _try_curl(proxy_args=None, timeout=240):
         tmp = dest_path + '.part'
         try:
             if os.path.exists(tmp):
@@ -300,31 +403,31 @@ def _download_file_smart(url, dest_path, expected_min_bytes=5 * 1024 * 1024, max
         return False
 
     if wan_direct_healthy():
-        if _try_curl(None, timeout=180):
+        if _try_curl(None, timeout=240):
             return True
 
     for px in discover_alive_proxies(limit=5, include_dead=False):
         done = (lambda: None)
         try:
             p_args, done = proxy_session(px)
-            if _try_curl(p_args, timeout=220):
+            if _try_curl(p_args, timeout=280):
                 return True
         except Exception:
             continue
         finally:
             done()
 
-    if _try_curl(None, timeout=180):
+    if _try_curl(None, timeout=240):
         return True
     raise RuntimeError('Không tải được gói cập nhật từ máy chủ (kiểm tra kết nối mạng)')
 
 
 def verify_sysupgrade_bin(bin_path, expected_sha256=''):
-    """Kiểm tra toàn vẹn tệp .bin trước khi nạp: kích thước, SHA-256 và `sysupgrade -T`."""
+    """Kiểm tra toàn vẹn tệp `.bin` / `.img.gz` trước khi nạp: kích thước, SHA-256 và `sysupgrade -T`."""
     if not os.path.isfile(bin_path):
         return False, 'Không tìm thấy tệp cập nhật'
     sz = os.path.getsize(bin_path)
-    if sz < 5 * 1024 * 1024 or sz > 64 * 1024 * 1024:
+    if sz < 5 * 1024 * 1024 or sz > OTA_MAX_BYTES:
         return False, f'Kích thước tệp cập nhật không hợp lệ ({sz} bytes)'
 
     actual_sha = _sha256_file(bin_path)
@@ -377,6 +480,7 @@ def _apply_server_update_worker(force=False):
             return
 
         with OTA_LOCK:
+            dst_path = _ota_tmp_path_for(OTA_STATE.get('asset_name', ''))
             OTA_STATE.update(
                 status='downloading',
                 busy=True,
@@ -384,21 +488,21 @@ def _apply_server_update_worker(force=False):
                 progress=f"Đang tải bản cập nhật v{OTA_STATE.get('latest_ver', '')} từ máy chủ…",
             )
             try:
-                _download_file_smart(OTA_STATE['download_url'], OTA_BIN_PATH)
+                _download_file_smart(OTA_STATE['download_url'], dst_path)
                 OTA_STATE.update(status='verifying', progress='Đang đối chiếu SHA-256 & kiểm tra tương thích phần cứng…')
-                ok, info = verify_sysupgrade_bin(OTA_BIN_PATH, expected_sha256=OTA_STATE.get('asset_sha256', ''))
+                ok, info = verify_sysupgrade_bin(dst_path, expected_sha256=OTA_STATE.get('asset_sha256', ''))
                 if not ok:
                     try:
-                        os.remove(OTA_BIN_PATH)
+                        os.remove(dst_path)
                     except Exception:
                         pass
                     OTA_STATE.update(status='error', busy=False, progress='', error=info)
                     return
-                _trigger_sysupgrade(OTA_BIN_PATH, sha256_hex=info)
+                _trigger_sysupgrade(dst_path, sha256_hex=info)
             except Exception as e:
                 try:
-                    if os.path.exists(OTA_BIN_PATH):
-                        os.remove(OTA_BIN_PATH)
+                    if os.path.exists(dst_path):
+                        os.remove(dst_path)
                 except Exception:
                     pass
                 log('[OTA] Lỗi tải/cập nhật:', repr(e))
@@ -408,31 +512,32 @@ def _apply_server_update_worker(force=False):
 
 
 def apply_manual_uploaded_bin(file_storage):
-    """Cập nhật thủ công bằng tệp .bin do người dùng tải lên trực tiếp."""
+    """Cập nhật thủ công bằng tệp `.bin` hoặc `.img.gz` / `.img` do người dùng tải lên trực tiếp."""
     if OTA_STATE['busy']:
         return bad('Hệ thống đang xử lý cập nhật, vui lòng chờ hoàn tất')
     fn = str(getattr(file_storage, 'filename', '') or '')
-    if not fn.lower().endswith('.bin'):
-        return bad('Vui lòng chọn tệp cập nhật có định dạng .bin')
+    if not _is_valid_fw_ext(fn):
+        return bad('Vui lòng chọn tệp cập nhật có định dạng .bin hoặc .img.gz')
 
+    dst_path = _ota_tmp_path_for(fn)
     with OTA_LOCK:
         OTA_STATE.update(status='verifying', busy=True, error='', progress='Đang kiểm tra tệp cập nhật tải lên…')
         try:
-            file_storage.save(OTA_BIN_PATH)
-            ok, info = verify_sysupgrade_bin(OTA_BIN_PATH)
+            file_storage.save(dst_path)
+            ok, info = verify_sysupgrade_bin(dst_path)
             if not ok:
                 try:
-                    os.remove(OTA_BIN_PATH)
+                    os.remove(dst_path)
                 except Exception:
                     pass
                 OTA_STATE.update(status='error', busy=False, progress='', error=info)
                 return bad(info)
-            _trigger_sysupgrade(OTA_BIN_PATH, sha256_hex=info)
+            _trigger_sysupgrade(dst_path, sha256_hex=info)
             return good('Tệp cập nhật hợp lệ — thiết bị đang tiến hành cập nhật và sẽ tự khởi động lại!')
         except Exception as e:
             try:
-                if os.path.exists(OTA_BIN_PATH):
-                    os.remove(OTA_BIN_PATH)
+                if os.path.exists(dst_path):
+                    os.remove(dst_path)
             except Exception:
                 pass
             OTA_STATE.update(status='error', busy=False, progress='', error='Lỗi kiểm tra tệp cập nhật')

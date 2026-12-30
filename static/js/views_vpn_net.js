@@ -356,7 +356,8 @@ function renderOtaStatusHTML(ota) {
       ${hasUpd && !busy ? `<span class="tag g">Bản mới v${esc(ota.latest_ver)}</span>` : ''}
     </div>
     <div class="mute" style="font-size:12px">
-      Phiên bản đang chạy: <b class="mono">v${esc((S && S.ver) || '')}</b>
+      Thiết bị: <b>${esc(ota.board_label || (ota.board || '').toUpperCase() || 'Router')}</b>
+      · Phiên bản đang chạy: <b class="mono">v${esc((S && S.ver) || '')}</b>
       ${ota.latest_ver ? ` · Mới nhất trên máy chủ: <b class="mono">v${esc(ota.latest_ver)}</b>${sizeTxt}` : ''}
       · Kiểm tra gần nhất: ${esc(chkTxt)}
     </div>
@@ -392,9 +393,9 @@ function vSys() {
     </div>
 
     <div class="sep"></div>
-    <label for="ota_file">Cập nhật thủ công bằng tệp .bin từ máy tính / điện thoại</label>
+    <label for="ota_file">Cập nhật thủ công bằng tệp .bin / .img.gz từ máy tính / điện thoại</label>
     <div class="row">
-      <input id="ota_file" type="file" accept=".bin">
+      <input id="ota_file" type="file" accept=".bin,.img,.gz,.img.gz">
       <button class="btn b n" ${ota.busy ? 'disabled' : ''} onclick="otaUpload()">${ico('dl', 14)} Tải lên &amp; Cập nhật thủ công</button>
     </div>
     <p class="hint">Hệ thống tự động kiểm tra tương thích phần cứng và mã toàn vẹn trước khi nạp, đồng thời giữ lại cấu hình 4G, VPN và Wi-Fi của bạn.</p>
@@ -469,8 +470,11 @@ async function otaUpload() {
   LAST_CLICKED_BTN = null;
   const inp = $('#ota_file');
   const file = inp && inp.files && inp.files[0];
-  if (!file) return toast('Vui lòng chọn tệp cập nhật .bin trước', true);
-  if (!file.name.toLowerCase().endsWith('.bin')) return toast('Chỉ hỗ trợ tệp định dạng .bin', true);
+  if (!file) return toast('Vui lòng chọn tệp cập nhật .bin hoặc .img.gz trước', true);
+  const lowName = file.name.toLowerCase();
+  if (!lowName.endsWith('.bin') && !lowName.endsWith('.img.gz') && !lowName.endsWith('.img')) {
+    return toast('Chỉ hỗ trợ tệp định dạng .bin hoặc .img.gz', true);
+  }
   if (!confirm(`Cập nhật hệ thống thủ công bằng tệp "${file.name}"? Thiết bị sẽ tự khởi động lại, vui lòng không rút nguồn.`)) return;
 
   const lk = lockBtn(trigger, 'Đang tải lên…');

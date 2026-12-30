@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Chuẩn bị rootfs overlay KHANH OS Lite (4G & VPN Edition) cho Xiaomi R3P / Xiaomi R3G
+# Chuẩn bị rootfs overlay KHANH OS Lite (4G & VPN Edition) cho đa nền tảng (Xiaomi, Newifi, JCG, HiWiFi, x86/x64, ARM64)
 # Tích hợp mã hóa gói hệ thống (HMAC-SHA256-CTR) & chữ ký số RSA-2048 chống bung sửa ROM.
 
 SRC_DIR="${1:-$(pwd)}"
@@ -9,11 +9,24 @@ OUT_DIR="${2:-$(pwd)/rom/build/files}"
 PY_VER="${3:-3.9}"
 BOARD_ID="${4:-r3p}"
 KEY_DIR="${5:-/tmp/khanh_rom_keys}"
+PKG_ARCH="${6:-mipsel_24kc}"
 
-BOARD_LABEL="Xiaomi R3P"
-if [ "$BOARD_ID" = "r3g" ]; then
-  BOARD_LABEL="Xiaomi R3G"
-fi
+case "$BOARD_ID" in
+  r3p)           BOARD_LABEL="Xiaomi Mi Router 3 Pro (R3P)" ;;
+  r3g)           BOARD_LABEL="Xiaomi Mi Router 3G (R3G)" ;;
+  mi4)           BOARD_LABEL="Xiaomi Mi Router 4" ;;
+  mi-ac2100)     BOARD_LABEL="Xiaomi Mi Router AC2100" ;;
+  redmi-ac2100)  BOARD_LABEL="Xiaomi Redmi Router AC2100" ;;
+  newifi-d2)     BOARD_LABEL="Newifi D2 (Newifi 3)" ;;
+  newifi-d1)     BOARD_LABEL="Newifi D1" ;;
+  jcg-q20)       BOARD_LABEL="JCG Q20" ;;
+  hiwifi-hc5962) BOARD_LABEL="HiWiFi HC5962 (B70)" ;;
+  x86-64)        BOARD_LABEL="PC / Soft Router x86_64" ;;
+  x86-32)        BOARD_LABEL="PC / Soft Router x86 32-bit" ;;
+  nanopi-r2s)    BOARD_LABEL="NanoPi R2S (ARM64)" ;;
+  rpi4)          BOARD_LABEL="Raspberry Pi 4 (ARM64)" ;;
+  *)             BOARD_LABEL="KHANH Router ($BOARD_ID)" ;;
+esac
 
 echo "==> Đang tạo rootfs overlay KHANH OS ($BOARD_LABEL) tại: $OUT_DIR (Python $PY_VER)"
 rm -rf "$OUT_DIR"
@@ -94,8 +107,8 @@ chmod 755 "$OUT_DIR/etc/init.d/khanh-router"
 ln -sf "../init.d/khanh-router" "$OUT_DIR/etc/rc.d/S99khanh-router"
 
 # 5. Kho mở rộng cài gói SMS & cấu hình giữ dữ liệu người dùng khi cập nhật OTA (sysupgrade)
-cat << 'EOF' > "$OUT_DIR/etc/opkg/customfeeds.conf"
-src/gz eko1 https://dl.eko.one.pl/openwrt-21.02/packages/mipsel_24kc/eko1
+cat << EOF > "$OUT_DIR/etc/opkg/customfeeds.conf"
+src/gz eko1 https://dl.eko.one.pl/openwrt-21.02/packages/${PKG_ARCH}/eko1
 EOF
 
 cat << 'EOF' > "$OUT_DIR/etc/sysupgrade.conf"

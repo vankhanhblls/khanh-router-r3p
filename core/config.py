@@ -2,12 +2,11 @@ import os
 import re
 import threading
 
-VERSION = '15.3.0'
+VERSION = '15.4.0'
 CHANGELOG = (
-    "15.3.0: Fix lỗi xem camera DMSS & kết nối UltraViewer qua VPN/Proxy: bật chuyển tiếp UDP TPROXY "
-    "(tích hợp iptables-mod-tproxy & kmod-ipt-tproxy cho R3P/R3G, giữ nguyên chống rò rỉ DNS cổng 53, "
-    "chặn WebRTC & Kill-Switch), tắt hoàn toàn sniffing tránh treo giao thức nhị phân, tăng bộ đệm "
-    "Xray (64 KB) và thời gian giữ kết nối (handshake 10s, connIdle 600s, conntrack UDP timeout)."
+    "15.4.0: Mở rộng build đa dòng máy (Xiaomi R3P/R3G/Mi4/Mi AC2100/Redmi AC2100, Newifi D2/D1, "
+    "JCG Q20, HiWiFi HC5962, PC/Soft Router x86_64 & x86 32-bit BIOS+UEFI, NanoPi R2S, Raspberry Pi 4) "
+    "kèm OTA tự nhận diện đúng bo mạch & chế độ BIOS/UEFI ngay trong Cài đặt (.bin và .img.gz)."
 )
 
 DEFAULT_USER = 'admin'
