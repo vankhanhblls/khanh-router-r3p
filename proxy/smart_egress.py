@@ -52,6 +52,7 @@ VERIFY_URLS = (
     'http://cp.cloudflare.com/generate_204',
 )
 IP_CHECK_ENDPOINTS = (
+    ('cf-trace-ip', 'http://1.1.1.1/cdn-cgi/trace'),
     ('cf-trace', 'http://www.cloudflare.com/cdn-cgi/trace'),
     ('ip-api', 'http://ip-api.com/json/'),
     ('ipwho', 'https://ipwho.is/'),
@@ -513,18 +514,19 @@ def _proxy_session_via_relay(target_p, relay_p):
 
 
 def _measure_edge_rtt_ms(args):
-    """Đo độ trễ thực (Real Delay giống v2rayNG / Shadowrocket) tới edge gần nhất (generate_204)
-    bằng `time_starttransfer` của curl — loại bỏ thời gian khởi chạy tiến trình trên CPU MIPS và
-    không bị đội ping do máy chủ ip-api.com ở châu Âu/Mỹ!
-    Hỗ trợ cả HTTP lẫn HTTPS (cho proxy chỉ mở CONNECT).
+    """Đo độ trễ thực (Real Delay giống v2rayNG / Shadowrocket) tới edge gần nhất
+    bằng `time_starttransfer` của curl — ưu tiên IP trực tiếp `1.1.1.1` (không lệ thuộc DNS)
+    và hỗ trợ cả HTTP lẫn HTTPS (cho proxy chỉ mở CONNECT).
     """
     probes = (
+        ['http://1.1.1.1/cdn-cgi/trace'],
         ['http://cp.cloudflare.com/generate_204'],
         ['http://www.gstatic.com/generate_204'],
+        ['-k', 'https://1.1.1.1/cdn-cgi/trace'],
         ['-k', 'https://cp.cloudflare.com/generate_204'],
     )
     for pr in probes:
-        out = run(['curl', '-s', '-o', '/dev/null', '-m', '6', '-w', '%{http_code} %{time_starttransfer}', *args, *pr], 9)
+        out = run(['curl', '-s', '-o', '/dev/null', '-m', '10', '-w', '%{http_code} %{time_starttransfer}', *args, *pr], 13)
         parts = out.strip().split()
         if len(parts) >= 2 and parts[0].isdigit() and 200 <= int(parts[0]) < 400:
             try:
@@ -536,10 +538,10 @@ def _measure_edge_rtt_ms(args):
     return 0
 
 
-def _probe_ip_over_curl_args(args):
-    """Gọi lần lượt các nguồn kiểm tra IP (Cloudflare Trace -> ip-api -> ipwho -> ipinfo -> ipify),
-    đo ping thật (generate_204) + EDNS.
-    Ngay cả khi mọi API địa lý bị giới hạn tốc độ (429), nếu generate_204 thông vẫn xác nhận VPN Live!
+def _probe_ip_over_curl_args(args, check_dns=False):
+    """Kiểm tra kết nối đường hầm VPN/Proxy: đo ping thật (edge RTT) + lấy IP thoát & Quốc gia.
+    Mặc định `check_dns=False` (chỉ test thông đường hầm + ping, không tốn thời gian gọi EDNS).
+    Ngay cả khi mọi API địa lý bị giới hạn tốc độ (429), nếu probe edge thông vẫn xác nhận VPN Live!
     """
     import secrets
 
@@ -547,18 +549,18 @@ def _probe_ip_over_curl_args(args):
     fallback_ping = 0
     dns_ip, dns_geo = '', ''
 
-    # 1. Đo ping thực tới edge trước (nhanh, không bao giờ bị rate-limit)
+    # 1. Đo ping thực tới edge trước (nhanh, ưu tiên 1.1.1.1 không phụ thuộc DNS)
     edge_ms = _measure_edge_rtt_ms(args)
 
     # 2. Lấy IP thoát & Quốc gia
     for kind, url in IP_CHECK_ENDPOINTS:
         t0 = time.time()
         extra = ['-k'] if url.startswith('https://') else []
-        res = run(['curl', '-s', '-L', '-m', '6', *extra, *args, url], 10)
+        res = run(['curl', '-s', '-L', '-m', '9', *extra, *args, url], 12)
         fallback_ping = int((time.time() - t0) * 1000)
         if not res:
             continue
-        if kind == 'cf-trace':
+        if kind in ('cf-trace', 'cf-trace-ip'):
             kv = {}
             for ln in res.splitlines():
                 if '=' in ln:
@@ -598,7 +600,7 @@ def _probe_ip_over_curl_args(args):
         info = {"ip": "", "country": "Online", "tunnel_ok": True}
 
     ping = edge_ms if edge_ms > 0 else fallback_ping
-    if info.get('ip') or info.get('tunnel_ok'):
+    if check_dns and (info.get('ip') or info.get('tunnel_ok')):
         try:
             dj = json.loads(
                 run(['curl', '-s', '-m', '5', *args, f"http://{secrets.token_hex(6)}.edns.ip-api.com/json"], 8)
@@ -775,14 +777,17 @@ def tcp_ping_batch_via_relay(failed_items, direct_alive_ids=None, max_relays=4):
     return {}, ''
 
 
-def check_proxy_multi_endpoint(p):
-    """Kiểm tra trực tiếp TCP, ICMP, IP thoát, quốc gia, ping thật (edge RTT) và DNS của 1 proxy/VPN.
+def check_proxy_multi_endpoint(p, check_dns=False):
+    """Kiểm tra trực tiếp TCP, ICMP và kết nối đường hầm VPN/Proxy (IP thoát + ping thật).
     LUÔN kiểm tra thẳng qua kết nối mạng hiện tại — KHÔNG mượn proxy/VPN khác làm relay!
+    Tự thử chế độ tương thích (`compat=True` cho VLESS/VMess hoặc `socks5://` cho SOCKS5)
+    khi TCP đã mở nhưng lần thử đầu bị chặn bởi TFO/uTLS/ATYP để tránh báo lỗi giả.
     """
     from proxy.parser import icmp_ping, proxy_session, resolve_host_ipv4, tcp_ping
 
     host = str(p.get('ip', '')).strip()
     port = p.get('port', '')
+    ptype = str(p.get('type', '')).lower()
     resolved_ip = resolve_host_ipv4(host)
     tcp_ms = tcp_ping(resolved_ip or host, port, to=4.0)
     icmp_ms = icmp_ping(resolved_ip or host, timeout=2) if tcp_ms >= 0 else -1
@@ -792,11 +797,31 @@ def check_proxy_multi_endpoint(p):
     done = (lambda: None)
     try:
         args, done = proxy_session(p)
-        info, ping, dns_ip, dns_geo = _probe_ip_over_curl_args(args)
+        info, ping, dns_ip, dns_geo = _probe_ip_over_curl_args(args, check_dns=check_dns)
     except Exception as e:
         sess_err = str(e)
     finally:
         done()
+
+    # Nếu cổng TCP đã mở mà đường hầm lần đầu chưa phản hồi -> thử tự động phương án tương thích!
+    if tcp_ms >= 0 and not (info.get('ip') or info.get('tunnel_ok')):
+        retry_kw = None
+        if ptype in ('vmess', 'vless'):
+            retry_kw = {'force_compat': True}
+        elif ptype == 'socks5':
+            retry_kw = {'socks_local_dns': True}
+        if retry_kw:
+            done2 = (lambda: None)
+            try:
+                args2, done2 = proxy_session(p, **retry_kw)
+                info2, ping2, dns_ip2, dns_geo2 = _probe_ip_over_curl_args(args2, check_dns=check_dns)
+                if info2.get('ip') or info2.get('tunnel_ok'):
+                    info, ping, dns_ip, dns_geo = info2, ping2, dns_ip2, dns_geo2
+                    sess_err = ''
+            except Exception:
+                pass
+            finally:
+                done2()
 
     if info.get('ip') or info.get('tunnel_ok'):
         country = info.get('country', 'N/A')

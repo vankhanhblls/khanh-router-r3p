@@ -25,7 +25,7 @@ from network.lte import (
     act_lte_status,
     act_lte_ussd,
 )
-from network.system_info import act_block, act_lan, act_wan, act_wan_mode
+from network.system_info import act_block, act_lan, act_net_ping, act_wan, act_wan_mode
 from network.wifi import act_wifi_save
 from proxy.engine import (
     act_proxy_bulk,
@@ -69,6 +69,7 @@ ACTIONS = {
     'lan': act_lan,
     'wifi_save': act_wifi_save,
     'block': act_block,
+    'net_ping': act_net_ping,
     # VPN toàn hệ thống & Link Sub VPN
     'vpn_save': act_proxy_save,
     'vpn_del': act_proxy_del,

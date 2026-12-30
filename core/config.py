@@ -2,11 +2,11 @@ import os
 import re
 import threading
 
-VERSION = '15.4.0'
+VERSION = '15.5.0'
 CHANGELOG = (
-    "15.4.0: Mở rộng build đa dòng máy (Xiaomi R3P/R3G/Mi4/Mi AC2100/Redmi AC2100, Newifi D2/D1, "
-    "JCG Q20, HiWiFi HC5962, PC/Soft Router x86_64 & x86 32-bit BIOS+UEFI, NanoPi R2S, Raspberry Pi 4) "
-    "kèm OTA tự nhận diện đúng bo mạch & chế độ BIOS/UEFI ngay trong Cài đặt (.bin và .img.gz)."
+    "15.5.0: Fix lỗi test đường hầm VPN/Proxy báo 'TCP mở nhưng đường hầm không phản hồi' "
+    "(tự động thử chế độ tương thích & ưu tiên probe 1.1.1.1 không phụ thuộc DNS), gọn nút Test "
+    "từng VPN/Proxy (không test + DNS), và thêm tab Kiểm tra Ping tới tên miền / IP."
 )
 
 DEFAULT_USER = 'admin'

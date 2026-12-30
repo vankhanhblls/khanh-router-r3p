@@ -916,6 +916,96 @@ class TestKhanhOsLite(unittest.TestCase):
         ):
             self.assertIn(tok, wf)
 
+    def test_15_vpn_test_only_tunnel_fix_and_net_ping_tab(self):
+        """Kiểm tra v15.5.0: Fix lỗi test đường hầm VPN/Proxy (tự retry compat/socks5 + probe 1.1.1.1),
+        gọn nút Test không kèm + DNS trong Tab VPN, và thêm tab Kiểm tra Ping tới địa chỉ / IP.
+        """
+        import network.system_info as si
+        import proxy.parser as parser
+        import proxy.smart_egress as se
+        from web.actions import ACTIONS
+
+        # 1. Kiểm tra tự động retry compat=True cho VLESS khi TCP mở nhưng lần đầu tunnel chưa phản hồi
+        px_vless = {'id': 'px_retry', 'name': 'VN-VLESS', 'type': 'vless', 'ip': '203.0.113.5', 'port': '443', 'uuid': '11111111-1111-1111-1111-111111111111'}
+        calls = []
+
+        def fake_sess(p, force_compat=False, socks_local_dns=False):
+            calls.append((force_compat, socks_local_dns))
+            return (['-x', f'http://127.0.0.1:{39001 if force_compat else 39000}'], lambda: None)
+
+        def fake_probe(args, check_dns=False):
+            self.assertFalse(check_dns)
+            if '39001' in ' '.join(args):
+                return {'ip': '103.1.2.3', 'country': 'Vietnam'}, 42, '', ''
+            return {}, 0, '', ''
+
+        with patch.object(parser, 'resolve_host_ipv4', return_value='203.0.113.5'), \
+             patch.object(parser, 'tcp_ping', return_value=77), \
+             patch.object(parser, 'icmp_ping', return_value=70), \
+             patch.object(parser, 'proxy_session', side_effect=fake_sess), \
+             patch.object(se, '_probe_ip_over_curl_args', side_effect=fake_probe):
+            res = se.check_proxy_multi_endpoint(px_vless)
+            self.assertTrue(res['ok'])
+            self.assertEqual(res['ping'], '42ms')
+            self.assertEqual(res['ip_out'], '103.1.2.3')
+            self.assertEqual(calls, [(False, False), (True, False)])
+
+        # 2. Kiểm tra tự động retry socks5:// khi socks5h:// thất bại
+        px_s5 = {'id': 'px_s5', 'name': 'S5', 'type': 'socks5', 'ip': '203.0.113.6', 'port': '1080'}
+        s5_calls = []
+
+        def fake_s5_sess(p, force_compat=False, socks_local_dns=False):
+            s5_calls.append(socks_local_dns)
+            return (['-x', f"{'socks5' if socks_local_dns else 'socks5h'}://203.0.113.6:1080"], lambda: None)
+
+        def fake_s5_probe(args, check_dns=False):
+            if 'socks5://' in ' '.join(args):
+                return {'ip': '203.0.113.6', 'country': 'Singapore'}, 55, '', ''
+            return {}, 0, '', ''
+
+        with patch.object(parser, 'resolve_host_ipv4', return_value='203.0.113.6'), \
+             patch.object(parser, 'tcp_ping', return_value=50), \
+             patch.object(parser, 'icmp_ping', return_value=-1), \
+             patch.object(parser, 'proxy_session', side_effect=fake_s5_sess), \
+             patch.object(se, '_probe_ip_over_curl_args', side_effect=fake_s5_probe):
+            res_s5 = se.check_proxy_multi_endpoint(px_s5)
+            self.assertTrue(res_s5['ok'])
+            self.assertEqual(s5_calls, [False, True])
+
+        # 3. Kiểm tra action `net_ping` cho Tab Kiểm tra Ping
+        self.assertIn('net_ping', ACTIONS)
+        bad_r = si.act_net_ping({'host': 'bad host; rm -rf /'})
+        self.assertFalse(bad_r['ok'])
+
+        fake_ping_out = (
+            "PING 1.1.1.1 (1.1.1.1): 56 data bytes\n"
+            "64 bytes from 1.1.1.1: seq=0 ttl=57 time=12.4 ms\n"
+            "64 bytes from 1.1.1.1: seq=1 ttl=57 time=14.6 ms\n"
+            "2 packets transmitted, 2 packets received, 0% packet loss\n"
+            "round-trip min/avg/max = 12.4/13.5/14.6 ms\n"
+        )
+        with patch('shutil.which', return_value='/bin/ping'), \
+             patch.object(si, 'run', return_value=fake_ping_out), \
+             patch.object(parser, 'resolve_host_ipv4', return_value='1.1.1.1'), \
+             patch.object(parser, 'tcp_ping', return_value=15):
+            ok_r = si.act_net_ping({'host': 'https://1.1.1.1/', 'count': 2, 'port': 443})
+            self.assertTrue(ok_r['ok'])
+            self.assertTrue(ok_r['reachable'])
+            self.assertEqual(ok_r['host'], '1.1.1.1')
+            self.assertEqual(ok_r['received'], 2)
+            self.assertEqual(ok_r['loss_pct'], 0)
+            self.assertEqual(ok_r['avg_ms'], 13.5)
+            self.assertEqual(ok_r['tcp_ms'], 15)
+
+        # 4. Kiểm tra UI: Tab VPN chỉ còn nút Test (không còn Test ping + DNS), và có tab Kiểm tra Ping
+        ui_vpn = pathlib.Path(ROOT, 'static', 'js', 'views_vpn_net.js').read_text(encoding='utf-8')
+        ui_app = pathlib.Path(ROOT, 'static', 'js', 'app.js').read_text(encoding='utf-8')
+        self.assertNotIn('Test ping + DNS', ui_vpn)
+        self.assertNotIn('Test + DNS tất cả', ui_vpn)
+        self.assertIn('function vPing()', ui_vpn)
+        self.assertIn("go('net_ping'", ui_vpn)
+        self.assertIn("['ping', 'activity', 'Kiểm tra Ping']", ui_app)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

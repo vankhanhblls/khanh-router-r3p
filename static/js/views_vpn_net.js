@@ -72,7 +72,7 @@ function vVpn() {
     const tcpTag = (typeof p.tcp === 'number' && p.tcp >= 0) ? ` <span class="tag b mono">TCP ${p.tcp}ms</span>` : (p.tcp === -1 ? ' <span class="tag r">TCP lỗi</span>' : '');
     const icmpTag = (typeof p.icmp === 'number' && p.icmp >= 0) ? ` <span class="tag mono">ICMP ${p.icmp}ms</span>` : '';
     const stHtml = p.status === 'Live'
-      ? `<span style="color:var(--ok);font-weight:600">● ${esc(p.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(p.country || '')}</span> <span class="mono mute">${esc(p.ip_out || '')}</span>${p.dns_ip ? ` <span class="tag ${p.dns_match ? 'g' : 'a'}">${p.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
+      ? `<span style="color:var(--ok);font-weight:600">● ${esc(p.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(p.country || '')}</span> <span class="mono mute">${esc(p.ip_out || '')}</span>`
       : (p.status === 'Die'
         ? `<span style="color:var(--red);font-weight:600">● Không phản hồi</span>${tcpTag}`
         : ((typeof p.tcp === 'number' && p.tcp >= 0)
@@ -91,7 +91,7 @@ function vVpn() {
       <div class="ib" id="vi_${p.id}">${stHtml}</div>
       <div class="row" style="gap:6px">
         <button class="btn s ${isMain ? 'r' : 'ok'} n" onclick="vpnQuickGlobal('${p.id}',${!isMain})">${isMain ? 'Ngắt VPN' : 'Kết nối VPN này'}</button>
-        <button class="btn s b n" onclick="vpnTestOne('${p.id}')">Test ping + DNS</button>
+        <button class="btn s b n" onclick="vpnTestOne('${p.id}')">Test</button>
         <button class="btn s g n" onclick="vpnCopyLink('${p.id}')">Sao chép link</button>
         <button class="btn s a n" onclick="VPN_EDIT='${p.id}';VPN_TAB='${['vmess', 'vless'].includes(p.type) ? 'vpn' : 'proxy'}';render();scrollTo(0,0)">Sửa</button>
         <button class="btn s r n" onclick="go('vpn_del',{id:'${p.id}'},{ask:'Xóa máy chủ VPN này?'})">Xóa</button>
@@ -153,7 +153,7 @@ function vVpn() {
     <h2>Danh sách máy chủ (${pxs.length})
       <span class="row n" style="gap:6px">
         <button class="btn s g n" onclick="go('vpn_ping_all',{})">Ping trực tiếp tất cả</button>
-        <button class="btn s b n" onclick="vpnTestAll()">Test + DNS tất cả</button>
+        <button class="btn s b n" onclick="vpnTestAll()">Test tất cả</button>
         <button class="btn s r n" onclick="go('vpn_clean',{},{ask:'Xóa các máy chủ không phản hồi?'})">Dọn server chết</button>
       </span>
     </h2>
@@ -220,10 +220,10 @@ function saveProxyItem() {
 async function vpnTestOne(id, btnEl) {
   const trigger = btnEl || LAST_CLICKED_BTN;
   LAST_CLICKED_BTN = null;
-  const lk = lockBtn(trigger, 'Đang đo…');
+  const lk = lockBtn(trigger, 'Đang test…');
   if (lk.blocked) return;
   const el = $('#vi_' + id);
-  if (el) el.innerHTML = '<span style="color:var(--amb)">Đang đo ping &amp; kiểm tra rò rỉ DNS…</span>';
+  if (el) el.innerHTML = '<span style="color:var(--amb)">Đang kiểm tra kết nối VPN / Proxy…</span>';
   try {
     const r = await call('/api/check_vpn/' + id);
     const p = (S.data.proxies || []).find(x => x.id === id);
@@ -232,7 +232,7 @@ async function vpnTestOne(id, btnEl) {
       const tcpTag = (typeof r.tcp === 'number' && r.tcp >= 0) ? ` <span class="tag b mono">TCP ${r.tcp}ms</span>` : '';
       const icmpTag = (typeof r.icmp === 'number' && r.icmp >= 0) ? ` <span class="tag mono">ICMP ${r.icmp}ms</span>` : '';
       el.innerHTML = r.status === 'Live'
-        ? `<span style="color:var(--ok);font-weight:600">● ${esc(r.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>${r.dns_ip ? ` <span class="tag ${r.dns_match ? 'g' : 'a'}">${r.dns_match ? 'DNS khớp IP' : 'Lệch DNS'}</span>` : ''}`
+        ? `<span style="color:var(--ok);font-weight:600">● ${esc(r.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>`
         : `<span style="color:var(--red);font-weight:600">● ${esc(r.error || 'Không phản hồi')}</span>${tcpTag}`;
     }
   } catch (e) {
@@ -496,6 +496,80 @@ async function otaUpload() {
   } finally {
     lk.release();
   }
+}
+
+// ---- Tab Kiểm tra Ping tới địa chỉ / IP (kiểm tra kết nối mạng Internet) ----
+let PING_UI = { host: '1.1.1.1', count: 4, port: 443, res: null };
+
+function vPing() {
+  const r = PING_UI.res;
+  const presets = ['1.1.1.1', '8.8.8.8', 'google.com', 'vnexpress.net', 'youtube.com'];
+  let resHtml = '<p class="hint" style="margin:0">Nhập địa chỉ tên miền hoặc IP rồi bấm <b>Kiểm tra Ping</b> để đo độ trễ và kiểm tra kết nối Internet từ router.</p>';
+  if (r) {
+    const ok = !!r.reachable;
+    const avgTxt = r.avg_ms != null ? `${r.avg_ms} ms` : '—';
+    const minMax = (r.min_ms != null && r.max_ms != null) ? `${r.min_ms} / ${r.avg_ms} / ${r.max_ms} ms` : '—';
+    const tcpTxt = (r.tcp_port > 0)
+      ? (r.tcp_ms >= 0 ? `<span class="tag g mono">TCP:${r.tcp_port} · ${r.tcp_ms} ms</span>` : `<span class="tag r">TCP:${r.tcp_port} lỗi</span>`)
+      : '—';
+    resHtml = `
+      <div class="ota-box ${ok ? 'has-upd' : 'err'}" style="margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+          <b>${ok ? 'Kết nối thông' : 'Không phản hồi'} — <span class="mono">${esc(r.host)}</span>${r.ip && r.ip !== r.host ? ` (${esc(r.ip)})` : ''}</b>
+          <span class="tag ${ok ? 'g' : 'r'}">${ok ? ('Ping ' + avgTxt) : 'Timeout'}</span>
+          ${tcpTxt}
+        </div>
+        <div class="mute" style="font-size:12px">
+          Gói tin: <b>${esc(r.received)}/${esc(r.sent)}</b> nhận · Mất gói: <b>${esc(r.loss_pct)}%</b> · Min / Avg / Max: <b class="mono">${esc(minMax)}</b>
+        </div>
+      </div>
+      <pre class="mono" style="margin:0;padding:12px;border-radius:10px;background:#0f172a;color:#e2e8f0;font-size:12px;overflow:auto;max-height:280px;white-space:pre-wrap">${esc(r.output || '')}</pre>`;
+  }
+  return `
+  <div class="card">
+    <h2><span class="ch-ic">${ico('activity', 18)} Kiểm tra Ping &amp; Kết nối mạng Internet</span></h2>
+    <p class="hint" style="margin:0 0 12px">Đo Ping ICMP và kiểm tra cổng TCP trực tiếp tới bất kỳ tên miền hoặc địa chỉ IP nào để kiểm tra đường truyền mạng.</p>
+    <div class="grid g3" style="margin-bottom:10px">
+      <div><label for="ping_host">Địa chỉ / Tên miền / IP</label><input id="ping_host" class="mono" value="${esc(PING_UI.host)}" placeholder="vd: 1.1.1.1 hoặc google.com" onkeydown="if(event.key==='Enter'){event.preventDefault();runNetPing()}"></div>
+      <div><label for="ping_cnt">Số gói tin Ping</label>
+        <select id="ping_cnt">${[4, 6, 10].map(n => `<option value="${n}" ${Number(PING_UI.count) === n ? 'selected' : ''}>${n} gói tin</option>`).join('')}</select>
+      </div>
+      <div><label for="ping_port">Cổng TCP kiểm tra kèm (0 = bỏ qua)</label><input id="ping_port" type="number" inputmode="numeric" class="mono" value="${esc(PING_UI.port)}" placeholder="443"></div>
+    </div>
+    <div class="row" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">
+      <span class="mute" style="font-size:12px">Thử nhanh:</span>
+      ${presets.map(h => `<button type="button" class="btn s g n mono" onclick="quickNetPing('${h}')">${h}</button>`).join('')}
+    </div>
+    <div class="row">
+      <button class="btn n" onclick="runNetPing()">${ico('activity', 14)} Kiểm tra Ping</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Kết quả kiểm tra</h2>
+    ${resHtml}
+  </div>`;
+}
+
+async function runNetPing() {
+  const host = String(val('ping_host') || '').trim();
+  const count = Number(val('ping_cnt') || 4);
+  const port = val('ping_port') === '' ? 0 : Number(val('ping_port'));
+  if (!host) return toast('Vui lòng nhập tên miền hoặc địa chỉ IP', true);
+  PING_UI.host = host;
+  PING_UI.count = count;
+  PING_UI.port = port;
+  const r = await go('net_ping', { host, count, port }, { reload: false, loadingText: 'Đang ping…' });
+  if (r && r.ok) {
+    PING_UI.res = r;
+    if (page === 'ping') render();
+  }
+}
+
+function quickNetPing(h) {
+  PING_UI.host = h;
+  const el = $('#ping_host');
+  if (el) el.value = h;
+  runNetPing();
 }
 
 // ---- Thông tin nhà phát triển & Donate ----

@@ -478,3 +478,88 @@ def act_block(d):
     save_proxy_data(pd)
     sync_extra()
     return good("Đã chặn thiết bị" if mac in b else "Đã bỏ chặn thiết bị")
+
+
+def act_net_ping(d):
+    """Kiểm tra Ping ICMP (và tùy chọn cổng TCP) tới tên miền hoặc địa chỉ IP để kiểm tra mạng Internet."""
+    import shutil
+    from core.config import HOST_RE
+    from proxy.parser import resolve_host_ipv4, tcp_ping
+
+    raw = str(d.get('host', '')).strip()
+    if '://' in raw:
+        raw = raw.split('://', 1)[1]
+    raw = raw.split('/', 1)[0].strip()
+    # Tách :port nếu người dùng dán dạng host:port
+    port_from_host = 0
+    if ':' in raw and raw.count(':') == 1:
+        h_part, p_part = raw.split(':', 1)
+        if p_part.isdigit() and 1 <= int(p_part) <= 65535:
+            raw = h_part.strip()
+            port_from_host = int(p_part)
+
+    if not raw or not HOST_RE.match(raw):
+        return bad("Vui lòng nhập tên miền hoặc địa chỉ IP hợp lệ (vd: 1.1.1.1 hoặc google.com)")
+
+    try:
+        count = max(1, min(10, int(d.get('count') or 4)))
+    except Exception:
+        count = 4
+
+    try:
+        port_raw = d.get('port', port_from_host or 443)
+        tcp_port = int(port_raw) if str(port_raw).strip() != '' else 0
+        if not (0 <= tcp_port <= 65535):
+            tcp_port = 0
+    except Exception:
+        tcp_port = 443
+
+    resolved_ip = resolve_host_ipv4(raw)
+    target = resolved_ip or raw
+
+    output = ''
+    sent = count
+    received = 0
+    min_ms = avg_ms = max_ms = None
+
+    if shutil.which('ping'):
+        if os.name == 'nt':
+            cmd = ['ping', '-n', str(count), '-w', '3000', target]
+        else:
+            cmd = ['ping', '-c', str(count), '-W', '3', target]
+        output = run(cmd, timeout=max(10, count * 4 + 4))
+        times = [float(x) for x in re.findall(r'time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms', output, re.I)]
+        m_rx = re.search(r'(\d+)\s+(?:packets\s+)?received', output, re.I) or re.search(r'Received\s*=\s*(\d+)', output, re.I)
+        if m_rx:
+            received = int(m_rx.group(1))
+        elif times:
+            received = len(times)
+        m_stat = re.search(r'=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)', output)
+        if m_stat:
+            min_ms = round(float(m_stat.group(1)), 1)
+            avg_ms = round(float(m_stat.group(2)), 1)
+            max_ms = round(float(m_stat.group(3)), 1)
+        elif times:
+            min_ms = round(min(times), 1)
+            avg_ms = round(sum(times) / len(times), 1)
+            max_ms = round(max(times), 1)
+
+    loss_pct = int(round((sent - min(sent, received)) * 100 / sent)) if sent > 0 else 100
+    tcp_ms = tcp_ping(target, tcp_port, to=3.5) if tcp_port > 0 else -1
+    reachable = bool(received > 0 or tcp_ms >= 0)
+
+    return {
+        "ok": True,
+        "host": raw,
+        "ip": resolved_ip or (raw if IP_RE.match(raw) else ''),
+        "reachable": reachable,
+        "sent": sent,
+        "received": received,
+        "loss_pct": loss_pct,
+        "min_ms": min_ms,
+        "avg_ms": avg_ms,
+        "max_ms": max_ms,
+        "tcp_port": tcp_port,
+        "tcp_ms": tcp_ms,
+        "output": output or "(Không có phản hồi từ lệnh ping)",
+    }

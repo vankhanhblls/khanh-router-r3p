@@ -53,10 +53,11 @@ const PAGES = [
   ['vpn', 'vpn', 'VPN'],
   ['lan', 'lan', 'Mạng nội bộ (LAN)'],
   ['wifi', 'wifi', 'Wi-Fi'],
+  ['ping', 'activity', 'Kiểm tra Ping'],
   ['sys', 'sys', 'Hệ thống'],
   ['about', 'info', 'Thông tin']
 ];
-const MOB_PAGES = ['home', 'wan', 'vpn', 'wifi', 'sys', 'about'];
+const MOB_PAGES = ['home', 'wan', 'vpn', 'ping', 'sys', 'about'];
 
 let S = null;
 let RT = null;
@@ -215,7 +216,7 @@ function openDevSplash5s() {
   clearDevSplashTimers();
   modal(`
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
-      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.4.0')}</h2>
+      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.5.0')}</h2>
       <span class="tag b mono" id="dev-sp-cnt">Tự đóng sau 5s</span>
     </div>
     <p class="hint" style="margin:0 0 12px">Cảm ơn bạn đã sử dụng phần mềm! Nếu thấy hữu ích, hãy ủng hộ tác giả một ly cà phê để tiếp tục phát triển các bản cập nhật mới.</p>
@@ -368,7 +369,7 @@ async function load() {
 
 function render() {
   if (!S) return;
-  const views = { home: vHome, wan: vWanLte, vpn: vVpn, lan: vLan, wifi: vWifi, sys: vSys, about: vAbout };
+  const views = { home: vHome, wan: vWanLte, vpn: vVpn, lan: vLan, wifi: vWifi, ping: vPing, sys: vSys, about: vAbout };
   $('#view').innerHTML = (views[page] || vHome)();
   if (page === 'home') drawHomeCharts();
   if (page === 'wan' && (WAN_UI.mode === 'card4g' || WAN_UI.mode === 'usb4g' || WAN_UI.mode === 'usb_tether')) lteInit();

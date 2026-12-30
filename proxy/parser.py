@@ -285,17 +285,19 @@ def tcp_all(ids=None, allow_relay=False):
     return d
 
 
-def proxy_session(p):
+def proxy_session(p, force_compat=False, socks_local_dns=False):
     """Tạo tunnel cục bộ tạm cho 1 proxy (không đụng dải cổng 10000-29999 của proxy định tuyến).
     Tự phân giải IPv4 nếu DNS hệ thống lỗi, và tự hạ tương thích Xray nếu bản OpenWrt cũ từ chối field mới.
+    - `force_compat=True`: ép dựng outbound tương thích cao (tắt TFO/uTLS/ALPN/flow, bật allowInsecure).
+    - `socks_local_dns=True`: dùng `socks5://` thay vì `socks5h://` cho proxy SOCKS5 không hỗ trợ DNS từ xa.
     """
-    from proxy.xray_mgr import _test_xray_config, xray_bin, xray_cmd
+    from proxy.xray_mgr import _optimal_gogc, _test_xray_config, xray_bin, xray_cmd
 
     t, u, pw, q = p['type'].lower(), p.get('user', ''), p.get('pass', ''), urllib.parse.quote
     eff = dict(p)
     orig_host = str(p.get('ip', '')).strip()
     resolved_ip = resolve_host_ipv4(orig_host)
-    if resolved_ip and resolved_ip != orig_host:
+    if resolved_ip and resolved_ip != orig_host and t != 'https':
         eff['ip'] = resolved_ip
         if t in ('vmess', 'vless'):
             if not eff.get('sni'):
@@ -312,9 +314,11 @@ def proxy_session(p):
 
         chosen_conf = None
         last_err = ''
-        for compat in (False, True):
+        compat_modes = (True,) if force_compat else (False, True)
+        for compat in compat_modes:
             conf = {
                 "log": {"loglevel": "error"},
+                "policy": {"levels": {"0": {"handshake": 10, "connIdle": 60, "bufferSize": 32}}},
                 "inbounds": [{"port": port, "listen": "127.0.0.1", "protocol": "http"}],
                 "outbounds": [build_outbound(eff, 'tun', compat=compat)],
             }
@@ -332,7 +336,7 @@ def proxy_session(p):
                 pass
             raise RuntimeError(f"Cấu hình VPN không tương thích: {last_err}")
 
-        env = {**os.environ, "GOGC": "20"}
+        env = {**os.environ, "GOGC": _optimal_gogc(), "GOMAXPROCS": "4"}
         ef = open(err_path, 'wb')
         proc = subprocess.Popen(
             xray_cmd(path, test=False),
@@ -381,11 +385,14 @@ def proxy_session(p):
 
     host_use = eff['ip']
     if t.startswith('socks'):
-        auth = f"{q(u)}:{q(pw)}@" if u and pw else ""
-        return ['-x', f"{'socks5h' if t == 'socks5' else 'socks4a'}://{auth}{host_use}:{p['port']}"], (lambda: None)
+        auth = f"{q(u)}:{q(pw)}@" if (u or pw) else ""
+        scheme = ('socks5' if socks_local_dns else 'socks5h') if t == 'socks5' else 'socks4a'
+        return ['-x', f"{scheme}://{auth}{host_use}:{p['port']}"], (lambda: None)
+    extra = ['--proxy-insecure'] if t == 'https' else []
+    if u or pw:
+        extra += ['-U', f'{u}:{pw}']
     return (
-        ['-x', f"{'https' if t == 'https' else 'http'}://{host_use}:{p['port']}"]
-        + (['-U', f'{u}:{pw}'] if u and pw else []),
+        ['-x', f"{'https' if t == 'https' else 'http'}://{host_use}:{p['port']}"] + extra,
         (lambda: None),
     )
 
