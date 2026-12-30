@@ -52,7 +52,7 @@ VERIFY_URLS = (
     'http://cp.cloudflare.com/generate_204',
 )
 IP_CHECK_ENDPOINTS = (
-    ('cf-trace-ip', 'http://1.1.1.1/cdn-cgi/trace'),
+    ('cf-trace-ip', 'https://1.1.1.1/cdn-cgi/trace'),
     ('cf-trace', 'http://www.cloudflare.com/cdn-cgi/trace'),
     ('ip-api', 'http://ip-api.com/json/'),
     ('ipwho', 'https://ipwho.is/'),
@@ -209,7 +209,7 @@ def _build_curl_headers(headers):
     return h_args
 
 
-def _exec_curl_request(url, method='GET', body_bytes=None, headers=None, proxy_args=None, timeout=15, min_size=0, max_size=20000000):
+def _exec_curl_request(url, method='GET', body_bytes=None, headers=None, proxy_args=None, timeout=15, min_size=0, max_size=20000000, insecure=False):
     """Thực thi HTTP/HTTPS qua curl, trả về (ok, status_code, body_bytes, hdr_text, err)."""
     import tempfile
     td = '/tmp' if os.path.isdir('/tmp') else tempfile.gettempdir()
@@ -218,6 +218,8 @@ def _exec_curl_request(url, method='GET', body_bytes=None, headers=None, proxy_a
     tmp_in = None
     try:
         cmd = ['curl', '-sSL', '-m', str(timeout), '-D', tmp_hdr, '-o', tmp_body, '-w', '%{http_code}']
+        if insecure:
+            cmd.append('-k')
         if method == 'HEAD':
             cmd.append('-I')
         elif method == 'POST':
@@ -293,28 +295,39 @@ def smart_fetch(
     prefer='',
     want_headers=False,
     max_proxies=12,
+    insecure=False,
+    skip_direct=False,
 ):
     """Tải/Gửi HTTP/HTTPS thông minh:
-    - Nếu WAN chính đang sống: thử trực tiếp trước (timeout ngắn), thất bại -> dò song song toàn bộ Proxy/VPN sống.
-    - Nếu WAN chính đang mất mạng: bỏ qua chờ trực tiếp, đi THẲNG qua Proxy/VPN sống nhanh nhất!
-      (Vẫn thử trực tiếp ở cuối phòng trường hợp WAN vừa có mạng lại.)
+    - Nếu router ĐANG KẾT NỐI VPN (có cổng HTTP nội bộ `127.0.0.1:30000+slot`): ưu tiên đi NGAY qua đường hầm VPN đang chạy!
+    - Nếu chưa bật VPN và WAN chính đang sống: thử trực tiếp trước, thất bại -> dò song song toàn bộ Proxy/VPN sống.
+    - Nếu WAN chính đang mất mạng: đi THẲNG qua Proxy/VPN sống nhanh nhất!
     Trả về `(data, via)` hoặc `(data, via, headers_text)` nếu `want_headers=True`.
     """
     from proxy.parser import proxy_session
+    from proxy.xray_mgr import get_active_local_http_proxy
 
     hdrs = dict(headers or {})
     hdrs.setdefault('User-Agent', 'Mozilla/5.0')
     body_bytes = body.encode('utf-8') if isinstance(body, str) else body
     has_curl = bool(shutil.which('curl'))
 
-    direct_ok = wan_direct_healthy()
+    direct_ok = (not skip_direct) and wan_direct_healthy()
     routes = []
+    tried_ids = set()
+
+    # Ưu tiên #1: Nếu VPN toàn hệ thống ĐANG CHẠY -> dùng ngay cổng HTTP nội bộ của đường hầm đang sống!
+    if has_curl:
+        live_pid, live_hp = get_active_local_http_proxy()
+        if live_pid and live_hp:
+            pm_live = {p['id']: p for p in load_proxy_data()['proxies']}
+            routes.append(('live_vpn', (live_pid, live_hp, pm_live.get(live_pid))))
+            tried_ids.add(live_pid)
 
     if direct_ok:
         routes.append(('direct', None))
 
     # Thử trước proxy vừa thành công gần nhất (không tốn thời gian dò lại)
-    tried_ids = set()
     quick_ids = [x for x in (prefer, EGRESS_STATE.get('proxy_id')) if x]
     if quick_ids:
         pm = {p['id']: p for p in load_proxy_data()['proxies']}
@@ -324,10 +337,15 @@ def smart_fetch(
                 tried_ids.add(qid)
 
     def _run_route(kind, px):
+        if kind == 'live_vpn':
+            _, hp, _ = px
+            return _exec_curl_request(
+                url, method, body_bytes, hdrs, ['-x', f'http://127.0.0.1:{hp}'], timeout_proxy, min_size, max_size, insecure=insecure
+            )
         if kind == 'direct':
             if has_curl:
                 ok, code, data, hdr_text, err = _exec_curl_request(
-                    url, method, body_bytes, hdrs, None, timeout_direct, min_size, max_size
+                    url, method, body_bytes, hdrs, None, timeout_direct, min_size, max_size, insecure=insecure
                 )
                 if ok:
                     return ok, code, data, hdr_text, err
@@ -337,7 +355,7 @@ def smart_fetch(
         done = (lambda: None)
         try:
             p_args, done = proxy_session(px)
-            return _exec_curl_request(url, method, body_bytes, hdrs, p_args, timeout_proxy, min_size, max_size)
+            return _exec_curl_request(url, method, body_bytes, hdrs, p_args, timeout_proxy, min_size, max_size, insecure=insecure)
         except Exception as e:
             return False, 0, b'', '', str(e)
         finally:
@@ -345,12 +363,21 @@ def smart_fetch(
 
     last_err = 'Không thể kết nối mạng trực tiếp và không có Proxy/VPN nào hoạt động'
 
-    # Vòng 1: Thử đường nhanh (direct nếu WAN sống, hoặc proxy vừa thành công)
+    # Vòng 1: Thử đường nhanh (VPN đang chạy -> direct nếu WAN sống -> proxy vừa thành công)
     for kind, px in routes:
         ok, _, data, hdr_text, err = _run_route(kind, px)
         if ok:
-            mark_route_success(None if kind == 'direct' else px)
-            via = 'Trực tiếp' if kind == 'direct' else f"Proxy/VPN: {px.get('name', px['id'])}"
+            if kind == 'live_vpn':
+                lpid, _, lpx = px
+                if lpx:
+                    mark_route_success(lpx)
+                via = f"VPN đang chạy: {(lpx or {}).get('name', lpid)}"
+            elif kind == 'direct':
+                mark_route_success(None)
+                via = 'Trực tiếp'
+            else:
+                mark_route_success(px)
+                via = f"Proxy/VPN: {px.get('name', px['id'])}"
             return (data, via, hdr_text) if want_headers else (data, via)
         if kind == 'direct':
             mark_wan_failed()
@@ -374,8 +401,8 @@ def smart_fetch(
                 return (data, via, hdr_text) if want_headers else (data, via)
             last_err = err or last_err
 
-    # Vòng 3: Nếu ban đầu bỏ qua direct vì cache WAN chết, thử lại direct 1 lần cuối (timeout ngắn)
-    if not direct_ok:
+    # Vòng 3: Nếu ban đầu bỏ qua direct vì cache WAN chết (và không ép skip_direct), thử lại direct 1 lần cuối
+    if not skip_direct and not direct_ok:
         ok, _, data, hdr_text, err = _run_route('direct', None)
         if ok:
             mark_route_success(None)
@@ -519,7 +546,6 @@ def _measure_edge_rtt_ms(args):
     và hỗ trợ cả HTTP lẫn HTTPS (cho proxy chỉ mở CONNECT).
     """
     probes = (
-        ['http://1.1.1.1/cdn-cgi/trace'],
         ['http://cp.cloudflare.com/generate_204'],
         ['http://www.gstatic.com/generate_204'],
         ['-k', 'https://1.1.1.1/cdn-cgi/trace'],

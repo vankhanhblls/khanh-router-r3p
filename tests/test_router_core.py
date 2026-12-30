@@ -1006,6 +1006,97 @@ class TestKhanhOsLite(unittest.TestCase):
         self.assertIn("go('net_ping'", ui_vpn)
         self.assertIn("['ping', 'activity', 'Kiểm tra Ping']", ui_app)
 
+    def test_16_unified_vpn_test_sub_over_vpn_and_visual_ping_ipv4(self):
+        """Kiểm tra v15.6.0:
+        - Hợp nhất Test VPN giữa Trang chủ & Tab VPN (dùng chung /api/ping_vpn + tái sử dụng cổng HTTP nội bộ VPN đang chạy).
+        - Thêm/tải Link Sub thành công khi đang bật VPN (đi trực tiếp qua đường hầm VPN đang chạy, tự vượt captive portal).
+        - Tab Kiểm tra Ping trực quan (biểu đồ cột từng gói TCP qua VPN/WAN + ICMP) & Kiểm tra IPv4 thực tế (`net_ip`).
+        """
+        import app as main_app
+        import network.system_info as si
+        import proxy.parser as parser
+        import proxy.smart_egress as se
+        import proxy.xray_mgr as xm
+        from core.store import get_proxy_ports, load_proxy_data, save_proxy_data
+        from web.actions import ACTIONS
+
+        # 1. Cổng HTTP nội bộ 127.0.0.1:30000+slot trong Xray config & proxy_session tái sử dụng ngay
+        d = load_proxy_data()
+        px = {'id': 'px_live', 'name': 'SG-Live', 'type': 'vless', 'ip': '203.0.113.20', 'port': '443', 'uuid': '11111111-1111-1111-1111-111111111111'}
+        d['proxies'].append(px)
+        d['settings']['global_on'] = True
+        d['settings']['global_proxy'] = 'px_live'
+        save_proxy_data(d)
+
+        ports = get_proxy_ports(load_proxy_data())
+        self.assertEqual(ports['px_live']['http'], 30000)
+        conf = xm.build_proxy_config(px, ports['px_live'], {'dns_mode': 'exit', 'udp_mode': 'tproxy'}, use_tproxy=True)
+        in_http = next(i for i in conf['inbounds'] if i['tag'] == 'in_http_px_live')
+        self.assertEqual(in_http['listen'], '127.0.0.1')
+        self.assertEqual(in_http['port'], 30000)
+        self.assertEqual(in_http['protocol'], 'http')
+        self.assertIn('in_http_px_live', conf['routing']['rules'][-1]['inboundTag'])
+
+        with patch.object(xm, 'get_running_http_port', return_value=30000), \
+             patch.object(xm, 'xray_bin', side_effect=AssertionError('Không được spawn Xray thứ 2 khi VPN đang chạy!')):
+            args, done = parser.proxy_session(px)
+            self.assertEqual(args, ['-x', 'http://127.0.0.1:30000'])
+            done()
+
+        # 2. parse_sub tự đi qua VPN đang chạy & tự vượt captive portal HTML ở đường trực tiếp
+        sample_link = b'vless://11111111-1111-1111-1111-111111111111@203.0.113.30:443?type=ws&security=tls#SubVPN1\n'
+        with patch.object(parser, 'fetch_url_smart', side_effect=[(b'<html>Viettel het data</html>', 'Trực tiếp'), (sample_link, 'VPN đang chạy: SG-Live')]):
+            items, via = parser.parse_sub('https://sub.example.com/list', with_via=True)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]['name'], 'SubVPN1')
+            self.assertIn('VPN đang chạy', via)
+
+        # 3. Cả POST /api/ping_vpn ({id}) lẫn GET /api/check_vpn/<id> đều trả về kết quả hợp nhất đồng bộ
+        client = main_app.app.test_client()
+        lr = client.post('/api/login', json={'user': 'admin', 'password': 'admin'})
+        csrf = lr.get_json()['csrf']
+        fake_chk = {'ok': True, 'ip_out': '45.32.10.99', 'country': 'Singapore', 'ping': '35ms', 'tcp': 25, 'icmp': 20, 'dns_ip': '', 'dns_geo': '', 'dns_match': False, 'via_relay': '', 'error': ''}
+        with patch.object(se, 'check_proxy_multi_endpoint', return_value=fake_chk):
+            r1 = client.post('/api/ping_vpn', json={'id': 'px_live'}, headers={'X-CSRF-Token': csrf, 'X-Requested-With': 'XMLHttpRequest'}).get_json()
+            r2 = client.get('/api/check_vpn/px_live').get_json()
+            self.assertTrue(r1['ok'] and r2['ok'])
+            self.assertEqual(r1['status'], 'Live')
+            self.assertEqual(r2['status'], 'Live')
+            self.assertEqual(r1['ip_out'], r2['ip_out'])
+
+        # 4. Kiểm tra IPv4 thực tế (`net_ip`) & Ping trực quan qua VPN (`net_ping`)
+        self.assertIn('net_ip', ACTIONS)
+        with patch.object(xm, 'any_xray_running', return_value=True), \
+             patch.object(xm, 'get_active_local_http_proxy', return_value=('px_live', 30000)), \
+             patch.object(si, '_probe_public_ipv4', side_effect=[
+                 {'ok': True, 'ip': '45.32.10.99', 'country': 'Singapore', 'isp': 'Vultr', 'ms': 38, 'error': ''},
+                 {'ok': True, 'ip': '171.224.10.5', 'country': 'Vietnam', 'isp': 'Viettel', 'ms': 25, 'error': ''},
+             ]):
+            ipr = si.act_net_ip({})
+            self.assertTrue(ipr['ok'])
+            self.assertTrue(ipr['protected'])
+            self.assertEqual(ipr['effective_ip'], '45.32.10.99')
+            self.assertEqual(ipr['wan']['ip'], '171.224.10.5')
+
+        with patch.object(xm, 'get_active_local_http_proxy', return_value=('px_live', 30000)), \
+             patch.object(se, 'tcp_ping_via_http_proxy', side_effect=[40, 44, 42, 46]), \
+             patch.object(parser, 'resolve_host_ipv4', return_value='142.250.199.78'), \
+             patch('shutil.which', return_value=None):
+            pr = si.act_net_ping({'host': 'google.com', 'count': 4, 'port': 443, 'route': 'vpn'})
+            self.assertTrue(pr['ok'])
+            self.assertTrue(pr['reachable'])
+            self.assertEqual(pr['route_used'], 'vpn')
+            self.assertEqual(pr['tcp_samples'], [40, 44, 42, 46])
+            self.assertEqual(pr['tcp_ok'], 4)
+            self.assertEqual(pr['tcp_avg'], 43.0)
+
+        # 5. Kiểm tra UI: Tab VPN gọi chung /api/ping_vpn và Tab Ping có kiểm tra IPv4 thực tế + biểu đồ cột
+        ui_vpn = pathlib.Path(ROOT, 'static', 'js', 'views_vpn_net.js').read_text(encoding='utf-8')
+        self.assertIn("call('/api/ping_vpn', { id })", ui_vpn)
+        self.assertIn('checkRealIpv4', ui_vpn)
+        self.assertIn('_pingBarsHtml', ui_vpn)
+        self.assertIn("go('net_ip'", ui_vpn)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

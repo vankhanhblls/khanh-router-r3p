@@ -282,25 +282,9 @@ def register_routes(app):
             lte_dash=get_lte_dash_cache(),
         )
 
-    @app.route('/api/ping_vpn', methods=['GET', 'POST'])
-    @need_auth
-    def ping_vpn_main():
-        """Test ping nhanh máy chủ VPN/Proxy đang dùng ngay từ giao diện chính (TCP + ICMP + Tunnel E2E)."""
+    def _run_vpn_check_and_save(p):
+        """Hàm kiểm tra VPN/Proxy dùng chung 100% giữa Trang chủ (/api/ping_vpn) và Tab VPN (/api/check_vpn/<pid>)."""
         from proxy.smart_egress import check_proxy_multi_endpoint
-
-        d = request.get_json(silent=True) or {}
-        pid = str(d.get('id') or request.args.get('id') or '').strip()
-        data = load_proxy_data()
-        pxs = data.get('proxies') or []
-        st = data.get('settings') or {}
-
-        p = next((x for x in pxs if x['id'] == pid), None) if pid else None
-        if not p and st.get('global_proxy'):
-            p = next((x for x in pxs if x['id'] == st['global_proxy']), None)
-        if not p and pxs:
-            p = next((x for x in pxs if x.get('status') == 'Live'), pxs[0])
-        if not p:
-            return jsonify(ok=False, error="Chưa có máy chủ VPN nào — hãy vào mục VPN để thêm máy chủ")
 
         chk = check_proxy_multi_endpoint(p)
         data = load_proxy_data()
@@ -318,10 +302,15 @@ def register_routes(app):
                 dns_match=chk['dns_match'],
                 via_relay='',
             )
+            if upd['tcp'] is None or upd['tcp'] < 0:
+                try:
+                    upd['tcp'] = int(str(chk['ping']).replace('ms', '').strip())
+                except Exception:
+                    pass
             if p2:
                 p2.update(**upd)
                 save_proxy_data(data)
-            return jsonify(
+            return dict(
                 ok=True,
                 id=p['id'],
                 name=p.get('name', ''),
@@ -345,7 +334,7 @@ def register_routes(app):
                 via_relay='',
             )
             save_proxy_data(data)
-        return jsonify(
+        return dict(
             ok=False,
             id=p['id'],
             name=p.get('name', ''),
@@ -358,61 +347,36 @@ def register_routes(app):
             error=err_msg,
         )
 
-    @app.route('/api/check_vpn/<pid>')
+    @app.route('/api/ping_vpn', methods=['GET', 'POST'])
+    @need_auth
+    def ping_vpn_main():
+        """Test ping máy chủ VPN/Proxy (dùng chung cho cả Trang chủ và Tab VPN)."""
+        d = request.get_json(silent=True) or {}
+        pid = str(d.get('id') or request.args.get('id') or '').strip()
+        data = load_proxy_data()
+        pxs = data.get('proxies') or []
+        st = data.get('settings') or {}
+
+        p = next((x for x in pxs if x['id'] == pid), None) if pid else None
+        if pid and not p:
+            return jsonify(ok=False, status='error', error='Không tìm thấy máy chủ')
+        if not p and st.get('global_proxy'):
+            p = next((x for x in pxs if x['id'] == st['global_proxy']), None)
+        if not p and pxs:
+            p = next((x for x in pxs if x.get('status') == 'Live'), pxs[0])
+        if not p:
+            return jsonify(ok=False, error="Chưa có máy chủ VPN nào — hãy vào mục VPN để thêm máy chủ")
+
+        return jsonify(_run_vpn_check_and_save(p))
+
+    @app.route('/api/check_vpn/<pid>', methods=['GET', 'POST'])
     @need_auth
     def check_vpn(pid):
-        from proxy.smart_egress import check_proxy_multi_endpoint
-
         data = load_proxy_data()
         p = next((x for x in data['proxies'] if x['id'] == pid), None)
         if not p:
-            return jsonify(status='error', error='Không tìm thấy máy chủ')
-        chk = check_proxy_multi_endpoint(p)
-
-        data = load_proxy_data()
-        p = next((x for x in data['proxies'] if x['id'] == pid), None)
-        if not p:
-            return jsonify(status='error', error='Không tìm thấy máy chủ')
-        if chk.get('ok'):
-            via_r = chk.get('via_relay', '')
-            upd = dict(
-                status='Live',
-                country=chk['country'],
-                ping=chk['ping'],
-                tcp=chk.get('tcp', -1),
-                icmp=chk.get('icmp', -1),
-                ip_out=chk['ip_out'],
-                dns_ip=chk['dns_ip'],
-                dns_geo=chk['dns_geo'],
-                dns_match=chk['dns_match'],
-                via_relay=via_r,
-            )
-            if upd['tcp'] is None or upd['tcp'] < 0:
-                try:
-                    upd['tcp'] = int(str(chk['ping']).replace('ms', '').strip())
-                except Exception:
-                    pass
-            p.update(**upd)
-            save_proxy_data(data)
-            return jsonify(status='Live', **upd)
-        p.update(
-            status='Die',
-            country='N/A',
-            ping='Timeout',
-            tcp=chk.get('tcp', -1),
-            icmp=chk.get('icmp', -1),
-            dns_ip='',
-            dns_geo='',
-            dns_match=False,
-            via_relay='',
-        )
-        save_proxy_data(data)
-        return jsonify(
-            status='Die',
-            tcp=chk.get('tcp', -1),
-            icmp=chk.get('icmp', -1),
-            error=chk.get('error', 'Không phản hồi'),
-        )
+            return jsonify(ok=False, status='error', error='Không tìm thấy máy chủ')
+        return jsonify(_run_vpn_check_and_save(p))
 
     @app.route('/api/ota_upload', methods=['POST'])
     @need_auth

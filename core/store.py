@@ -222,6 +222,7 @@ def get_proxy_ports(data=None):
             "web": 10000 + slot * 2,
             "dns": 10001 + slot * 2,
             "udp": 20000 + slot,
+            "http": 30000 + slot,
             "slot": slot,
         }
     return pm

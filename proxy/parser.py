@@ -285,13 +285,19 @@ def tcp_all(ids=None, allow_relay=False):
     return d
 
 
-def proxy_session(p, force_compat=False, socks_local_dns=False):
+def proxy_session(p, force_compat=False, socks_local_dns=False, reuse_running=True):
     """Tạo tunnel cục bộ tạm cho 1 proxy (không đụng dải cổng 10000-29999 của proxy định tuyến).
-    Tự phân giải IPv4 nếu DNS hệ thống lỗi, và tự hạ tương thích Xray nếu bản OpenWrt cũ từ chối field mới.
+    - Nếu proxy này ĐANG CHẠY sẵn trong `xray_mgr` (có cổng HTTP nội bộ `127.0.0.1:30000+slot`),
+      tái sử dụng ngay lập tức (0ms khởi động, không tốn RAM, đồng nhất 100% với đường hầm đang dùng!).
     - `force_compat=True`: ép dựng outbound tương thích cao (tắt TFO/uTLS/ALPN/flow, bật allowInsecure).
     - `socks_local_dns=True`: dùng `socks5://` thay vì `socks5h://` cho proxy SOCKS5 không hỗ trợ DNS từ xa.
     """
-    from proxy.xray_mgr import _optimal_gogc, _test_xray_config, xray_bin, xray_cmd
+    from proxy.xray_mgr import _optimal_gogc, _test_xray_config, get_running_http_port, xray_bin, xray_cmd
+
+    if reuse_running and not force_compat and not socks_local_dns and p.get('id'):
+        live_hp = get_running_http_port(p['id'])
+        if live_hp:
+            return ['-x', f'http://127.0.0.1:{live_hp}'], (lambda: None)
 
     t, u, pw, q = p['type'].lower(), p.get('user', ''), p.get('pass', ''), urllib.parse.quote
     eff = dict(p)
@@ -405,7 +411,7 @@ def smart_proxy_candidates(limit=15, prefer=''):
         return []
 
 
-def fetch_url_smart(url, headers=None, timeout_direct=8, timeout_proxy=25, min_size=1, max_size=20000000, prefer=''):
+def fetch_url_smart(url, headers=None, timeout_direct=8, timeout_proxy=25, min_size=1, max_size=20000000, prefer='', insecure=False, skip_direct=False):
     from proxy.smart_egress import EGRESS_STATE, smart_fetch
 
     data, via = smart_fetch(
@@ -417,6 +423,8 @@ def fetch_url_smart(url, headers=None, timeout_direct=8, timeout_proxy=25, min_s
         min_size=min_size,
         max_size=max_size,
         prefer=prefer,
+        insecure=insecure,
+        skip_direct=skip_direct,
     )
     SMART_ROUTE.update(
         id='' if via == 'Trực tiếp' else EGRESS_STATE.get('proxy_id', ''),
@@ -521,11 +529,12 @@ def make_link(p):
     return f"{t}://{auth}{p['ip']}:{p['port']}"
 
 
-def parse_sub(url, with_via=False):
-    raw, via = fetch_url_smart(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout_direct=12, timeout_proxy=25, min_size=4)
-    txt = raw.decode('utf-8', 'ignore')
+def _extract_sub_items(raw):
+    txt = raw.decode('utf-8', 'ignore').lstrip('\ufeff').strip()
     if 'vmess://' not in txt and 'vless://' not in txt and 'socks' not in txt and 'http://' not in txt:
-        txt = b64decode_pad(txt)
+        dec = b64decode_pad(txt)
+        if dec:
+            txt = dec
     out = []
     for line in txt.splitlines():
         line = line.strip()
@@ -541,6 +550,30 @@ def parse_sub(url, with_via=False):
                     out.append(b)
         except Exception:
             continue
+    return out
+
+
+def parse_sub(url, with_via=False):
+    """Tải và phân tích Link Sub VPN/Proxy.
+    - Bật `insecure=True` để tránh lỗi chứng chỉ CA cũ trên OpenWrt 21.02 với các panel sub mới.
+    - Khi đang kết nối VPN, `smart_fetch` ưu tiên đi thẳng qua đường hầm VPN đang chạy!
+    - Nếu đường đi đầu tiên trả về trang HTML chặn/captive-portal (0 server hợp lệ), tự động thử lại qua VPN/Proxy!
+    """
+    hdrs = {'User-Agent': 'v2rayNG/1.8.23'}
+    raw, via = fetch_url_smart(
+        url, headers=hdrs, timeout_direct=10, timeout_proxy=25, min_size=4, insecure=True
+    )
+    out = _extract_sub_items(raw)
+    if not out and via == 'Trực tiếp':
+        try:
+            raw2, via2 = fetch_url_smart(
+                url, headers=hdrs, timeout_direct=10, timeout_proxy=25, min_size=4, insecure=True, skip_direct=True
+            )
+            out2 = _extract_sub_items(raw2)
+            if out2:
+                out, via = out2, via2
+        except Exception:
+            pass
     return (out, via) if with_via else out
 
 

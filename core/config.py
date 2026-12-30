@@ -2,11 +2,12 @@ import os
 import re
 import threading
 
-VERSION = '15.5.0'
+VERSION = '15.6.0'
 CHANGELOG = (
-    "15.5.0: Fix lỗi test đường hầm VPN/Proxy báo 'TCP mở nhưng đường hầm không phản hồi' "
-    "(tự động thử chế độ tương thích & ưu tiên probe 1.1.1.1 không phụ thuộc DNS), gọn nút Test "
-    "từng VPN/Proxy (không test + DNS), và thêm tab Kiểm tra Ping tới tên miền / IP."
+    "15.6.0: Hợp nhất 100% khối Test VPN giữa Trang chủ & Tab VPN (tái sử dụng cổng HTTP cục bộ "
+    "của đường hầm VPN đang chạy), fix lỗi thêm/cập nhật Link Sub khi đang kết nối VPN (ưu tiên đi "
+    "qua đường hầm VPN đang sống + tự vượt chứng chỉ CA cũ & captive portal), và nâng cấp tab Kiểm tra Ping "
+    "trực quan với biểu đồ cột độ trễ từng gói tin (TCP qua VPN/WAN + ICMP) & kiểm tra IPv4 thực tế."
 )
 
 DEFAULT_USER = 'admin'

@@ -277,8 +277,17 @@ def build_proxy_config(p, pt, settings, use_tproxy, relay_p=None, compat_tier=0)
         "routing": {"rules": []},
     }
 
-    # Toàn bộ TCP, DNS (chống rò rỉ qua in_dns -> out_<pid>) và UDP TPROXY đều đi qua chính out_<pid>
+    # Toàn bộ TCP, DNS (chống rò rỉ qua in_dns -> out_<pid>), HTTP cục bộ nội bộ và UDP TPROXY đều đi qua out_<pid>
     tags = [f"in_web_{pid}", f"in_dns_{pid}"]
+
+    if pt.get('http'):
+        conf["inbounds"].append({
+            "listen": "127.0.0.1",
+            "port": int(pt['http']),
+            "protocol": "http",
+            "tag": f"in_http_{pid}",
+        })
+        tags.append(f"in_http_{pid}")
 
     if use_tproxy:
         conf["inbounds"].append({
@@ -464,6 +473,7 @@ def _start_instance(p, pt, settings, use_tproxy, relay_p=None):
         "web": pt['web'],
         "dns": pt['dns'],
         "udp": pt['udp'],
+        "http": pt.get('http', 0),
     }
     return True
 
@@ -536,6 +546,7 @@ def prepare_proxies(data, ports, desired_ids, use_tproxy, force=False):
                     _INSTANCES[pid] = {
                         "sig": sig, "proc": None, "conf": cpath,
                         "web": pt['web'], "dns": pt['dns'], "udp": pt['udp'],
+                        "http": pt.get('http', 0),
                     }
                     ready_pids.add(pid)
                     continue
@@ -600,6 +611,39 @@ def any_xray_running():
 
 def get_running_proxy_ids():
     return {pid for pid in list(_INSTANCES.keys()) if _is_instance_alive(pid)}
+
+
+def get_running_http_port(pid):
+    """Trả về cổng HTTP cục bộ (127.0.0.1:<port>) của tiến trình Xray đang chạy cho `pid`, hoặc 0."""
+    if not pid:
+        return 0
+    inst = _INSTANCES.get(pid)
+    if inst and inst.get('http') and _is_instance_alive(pid):
+        hp = int(inst['http'])
+        if _port_listening(hp):
+            return hp
+    return 0
+
+
+def get_active_local_http_proxy():
+    """Trả về `(pid, http_port)` của VPN đang chạy toàn hệ thống (ưu tiên `global_proxy`).
+    Giúp Link Sub, kiểm tra IPv4/Ping qua VPN và Test VPN tái sử dụng trực tiếp đường hầm đang sống!
+    """
+    from core.store import load_proxy_data
+    try:
+        st = (load_proxy_data() or {}).get('settings') or {}
+        gp = str(st.get('global_proxy') or '')
+        if st.get('global_on') and gp:
+            hp = get_running_http_port(gp)
+            if hp:
+                return gp, hp
+    except Exception:
+        pass
+    for pid in list(_INSTANCES.keys()):
+        hp = get_running_http_port(pid)
+        if hp:
+            return pid, hp
+    return '', 0
 
 
 def get_last_errors():

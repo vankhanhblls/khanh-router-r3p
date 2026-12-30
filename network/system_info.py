@@ -480,17 +480,118 @@ def act_block(d):
     return good("Đã chặn thiết bị" if mac in b else "Đã bỏ chặn thiết bị")
 
 
+def _probe_public_ipv4(proxy_args=None):
+    """Lấy địa chỉ IPv4 công khai thực tế (kèm quốc gia, nhà mạng ISP & độ trễ ms) bằng curl."""
+    import shutil
+    import time
+    from proxy.smart_egress import _CC_NAMES
+
+    if not shutil.which('curl'):
+        return {"ok": False, "ip": "", "country": "", "isp": "", "ms": -1, "error": "Thiếu công cụ curl"}
+
+    args = list(proxy_args or [])
+    endpoints = (
+        ('ip-api', 'http://ip-api.com/json/?fields=status,query,country,countryCode,isp,org'),
+        ('cf-ip', 'https://1.1.1.1/cdn-cgi/trace'),
+        ('ipwho', 'https://ipwho.is/'),
+        ('ipify', 'https://api.ipify.org?format=json'),
+    )
+    for kind, url in endpoints:
+        t0 = time.time()
+        extra = ['-k'] if url.startswith('https://') else []
+        res = run(['curl', '-4', '-s', '-L', '-m', '6', *extra, *args, url], 9)
+        ms = max(1, int((time.time() - t0) * 1000))
+        if not res:
+            continue
+        if kind == 'cf-ip':
+            kv = {}
+            for ln in res.splitlines():
+                if '=' in ln:
+                    k, v = ln.split('=', 1)
+                    kv[k.strip()] = v.strip()
+            ip = kv.get('ip', '')
+            if IP_RE.match(ip):
+                loc = kv.get('loc', '').upper()
+                return {"ok": True, "ip": ip, "country": _CC_NAMES.get(loc, loc), "isp": "", "ms": ms, "error": ""}
+            continue
+        try:
+            j = json.loads(res)
+        except Exception:
+            continue
+        if not isinstance(j, dict):
+            continue
+        if kind == 'ip-api' and j.get('status') == 'success' and IP_RE.match(str(j.get('query') or '')):
+            return {
+                "ok": True,
+                "ip": str(j['query']),
+                "country": str(j.get('country') or ''),
+                "isp": str(j.get('isp') or j.get('org') or ''),
+                "ms": ms,
+                "error": "",
+            }
+        if kind == 'ipwho' and j.get('success') is True and IP_RE.match(str(j.get('ip') or '')):
+            conn = j.get('connection') or {}
+            return {
+                "ok": True,
+                "ip": str(j['ip']),
+                "country": str(j.get('country') or ''),
+                "isp": str(conn.get('isp') or conn.get('org') or ''),
+                "ms": ms,
+                "error": "",
+            }
+        if kind == 'ipify' and IP_RE.match(str(j.get('ip') or '')):
+            return {"ok": True, "ip": str(j['ip']), "country": "", "isp": "", "ms": ms, "error": ""}
+
+    return {"ok": False, "ip": "", "country": "", "isp": "", "ms": -1, "error": "Không lấy được IPv4 công khai"}
+
+
+def act_net_ip(d):
+    """Kiểm tra địa chỉ IPv4 công khai thực tế (cả qua VPN đang chạy lẫn đường mạng gốc WAN/4G)."""
+    from proxy.xray_mgr import any_xray_running, get_active_local_http_proxy
+
+    vpn_running = any_xray_running()
+    live_pid, live_hp = get_active_local_http_proxy()
+    vpn_res = None
+    vpn_name = ''
+
+    if live_pid and live_hp:
+        pd = load_proxy_data()
+        px = next((x for x in pd.get('proxies', []) if x['id'] == live_pid), None)
+        vpn_name = (px or {}).get('name') or live_pid
+        vpn_res = _probe_public_ipv4(['-x', f'http://127.0.0.1:{live_hp}'])
+    elif vpn_running:
+        vpn_res = {"ok": False, "ip": "", "country": "", "isp": "", "ms": -1, "error": "Hãy khởi động lại VPN để bật cổng đo IPv4 nội bộ"}
+
+    wan_res = _probe_public_ipv4(None)
+    eff_ip = (vpn_res.get('ip') if (vpn_res and vpn_res.get('ok')) else '') or (wan_res.get('ip') if wan_res.get('ok') else '')
+    protected = bool(
+        vpn_res and vpn_res.get('ok') and (
+            (not wan_res.get('ok')) or (vpn_res.get('ip') != wan_res.get('ip'))
+        )
+    )
+    return {
+        "ok": True,
+        "vpn_running": bool(vpn_running),
+        "vpn_name": vpn_name,
+        "vpn": vpn_res,
+        "wan": wan_res,
+        "effective_ip": eff_ip,
+        "protected": protected,
+    }
+
+
 def act_net_ping(d):
-    """Kiểm tra Ping ICMP (và tùy chọn cổng TCP) tới tên miền hoặc địa chỉ IP để kiểm tra mạng Internet."""
+    """Kiểm tra Ping trực quan: đo chuỗi gói tin TCP (qua VPN hoặc trực tiếp WAN/4G) + ICMP Ping tới tên miền / IP."""
     import shutil
     from core.config import HOST_RE
     from proxy.parser import resolve_host_ipv4, tcp_ping
+    from proxy.smart_egress import tcp_ping_via_http_proxy
+    from proxy.xray_mgr import get_active_local_http_proxy
 
     raw = str(d.get('host', '')).strip()
     if '://' in raw:
         raw = raw.split('://', 1)[1]
     raw = raw.split('/', 1)[0].strip()
-    # Tách :port nếu người dùng dán dạng host:port
     port_from_host = 0
     if ':' in raw and raw.count(':') == 1:
         h_part, p_part = raw.split(':', 1)
@@ -514,13 +615,44 @@ def act_net_ping(d):
     except Exception:
         tcp_port = 443
 
+    route_req = str(d.get('route') or 'auto').strip().lower()
+    if route_req not in ('auto', 'vpn', 'direct'):
+        route_req = 'auto'
+
+    live_pid, live_hp = get_active_local_http_proxy()
+    use_vpn_tcp = bool(live_hp and (route_req == 'vpn' or (route_req == 'auto' and live_hp > 0)))
+    if route_req == 'vpn' and not live_hp:
+        return bad("VPN chưa bật hoặc chưa sẵn sàng cổng cục bộ — hãy bật/khởi động lại VPN hoặc chọn đường Mạng gốc WAN")
+
     resolved_ip = resolve_host_ipv4(raw)
     target = resolved_ip or raw
 
+    # 1. Đo chuỗi gói tin TCP (hiển thị biểu đồ cột trực quan từng gói!)
+    tcp_samples = []
+    if tcp_port > 0:
+        for _ in range(count):
+            if use_vpn_tcp:
+                ms = tcp_ping_via_http_proxy(raw, tcp_port, '127.0.0.1', live_hp, timeout=3.5)
+            else:
+                ms = tcp_ping(target, tcp_port, to=3.5)
+            tcp_samples.append(ms)
+
+    tcp_ok_vals = [x for x in tcp_samples if x >= 0]
+    tcp_sent = len(tcp_samples)
+    tcp_ok = len(tcp_ok_vals)
+    tcp_loss_pct = int(round((tcp_sent - tcp_ok) * 100 / tcp_sent)) if tcp_sent > 0 else 100
+    tcp_min = min(tcp_ok_vals) if tcp_ok_vals else None
+    tcp_avg = round(sum(tcp_ok_vals) / len(tcp_ok_vals), 1) if tcp_ok_vals else None
+    tcp_max = max(tcp_ok_vals) if tcp_ok_vals else None
+    tcp_jitter = round(sum(abs(tcp_ok_vals[i] - tcp_ok_vals[i - 1]) for i in range(1, len(tcp_ok_vals))) / (len(tcp_ok_vals) - 1), 1) if len(tcp_ok_vals) >= 2 else 0.0
+    tcp_ms = int(round(tcp_avg)) if tcp_avg is not None else -1
+
+    # 2. Đo ICMP Ping (trực tiếp từ nhân router)
     output = ''
     sent = count
     received = 0
     min_ms = avg_ms = max_ms = None
+    icmp_samples = []
 
     if shutil.which('ping'):
         if os.name == 'nt':
@@ -528,7 +660,8 @@ def act_net_ping(d):
         else:
             cmd = ['ping', '-c', str(count), '-W', '3', target]
         output = run(cmd, timeout=max(10, count * 4 + 4))
-        times = [float(x) for x in re.findall(r'time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms', output, re.I)]
+        times = [round(float(x), 1) for x in re.findall(r'time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms', output, re.I)]
+        icmp_samples = times[:count]
         m_rx = re.search(r'(\d+)\s+(?:packets\s+)?received', output, re.I) or re.search(r'Received\s*=\s*(\d+)', output, re.I)
         if m_rx:
             received = int(m_rx.group(1))
@@ -545,13 +678,13 @@ def act_net_ping(d):
             max_ms = round(max(times), 1)
 
     loss_pct = int(round((sent - min(sent, received)) * 100 / sent)) if sent > 0 else 100
-    tcp_ms = tcp_ping(target, tcp_port, to=3.5) if tcp_port > 0 else -1
-    reachable = bool(received > 0 or tcp_ms >= 0)
+    reachable = bool(received > 0 or tcp_ok > 0)
 
     return {
         "ok": True,
         "host": raw,
         "ip": resolved_ip or (raw if IP_RE.match(raw) else ''),
+        "route_used": "vpn" if use_vpn_tcp else "direct",
         "reachable": reachable,
         "sent": sent,
         "received": received,
@@ -559,7 +692,16 @@ def act_net_ping(d):
         "min_ms": min_ms,
         "avg_ms": avg_ms,
         "max_ms": max_ms,
+        "icmp_samples": icmp_samples,
         "tcp_port": tcp_port,
         "tcp_ms": tcp_ms,
+        "tcp_samples": tcp_samples,
+        "tcp_sent": tcp_sent,
+        "tcp_ok": tcp_ok,
+        "tcp_loss_pct": tcp_loss_pct,
+        "tcp_min": tcp_min,
+        "tcp_avg": tcp_avg,
+        "tcp_max": tcp_max,
+        "tcp_jitter": tcp_jitter,
         "output": output or "(Không có phản hồi từ lệnh ping)",
     }

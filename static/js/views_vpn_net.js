@@ -217,25 +217,44 @@ function saveProxyItem() {
   }).then(r => { if (r && r.ok) VPN_EDIT = null; });
 }
 
-async function vpnTestOne(id, btnEl) {
+async function vpnTestOne(id, btnEl, silentToast) {
   const trigger = btnEl || LAST_CLICKED_BTN;
   LAST_CLICKED_BTN = null;
   const lk = lockBtn(trigger, 'Đang test…');
   if (lk.blocked) return;
-  const el = $('#vi_' + id);
+  const el = document.getElementById('vi_' + id);
   if (el) el.innerHTML = '<span style="color:var(--amb)">Đang kiểm tra kết nối VPN / Proxy…</span>';
   try {
-    const r = await call('/api/check_vpn/' + id);
-    const p = (S.data.proxies || []).find(x => x.id === id);
-    if (p) Object.assign(p, r);
-    if (el) {
-      const tcpTag = (typeof r.tcp === 'number' && r.tcp >= 0) ? ` <span class="tag b mono">TCP ${r.tcp}ms</span>` : '';
-      const icmpTag = (typeof r.icmp === 'number' && r.icmp >= 0) ? ` <span class="tag mono">ICMP ${r.icmp}ms</span>` : '';
-      el.innerHTML = r.status === 'Live'
+    // Dùng chung API POST /api/ping_vpn giống Màn hình chính để đảm bảo kết quả đồng nhất 100%
+    const r = await call('/api/ping_vpn', { id });
+    const p = ((S && S.data && S.data.proxies) || []).find(x => x.id === id);
+    const isLive = !!(r && (r.ok || r.status === 'Live'));
+    if (p && r) {
+      Object.assign(p, {
+        status: isLive ? 'Live' : 'Die',
+        ping: r.ping || (isLive ? '' : 'Timeout'),
+        tcp: r.tcp,
+        icmp: r.icmp,
+        ip_out: r.ip_out || '',
+        country: r.country || ''
+      });
+    }
+    const curEl = document.getElementById('vi_' + id);
+    if (curEl) {
+      const tcpTag = (typeof r?.tcp === 'number' && r.tcp >= 0) ? ` <span class="tag b mono">TCP ${r.tcp}ms</span>` : '';
+      const icmpTag = (typeof r?.icmp === 'number' && r.icmp >= 0) ? ` <span class="tag mono">ICMP ${r.icmp}ms</span>` : '';
+      curEl.innerHTML = isLive
         ? `<span style="color:var(--ok);font-weight:600">● ${esc(r.ping)}</span>${tcpTag}${icmpTag} <span class="mute">${esc(r.country || '')}</span> <span class="mono mute">${esc(r.ip_out || '')}</span>`
-        : `<span style="color:var(--red);font-weight:600">● ${esc(r.error || 'Không phản hồi')}</span>${tcpTag}`;
+        : `<span style="color:var(--red);font-weight:600">● ${esc((r && r.error) || 'Không phản hồi')}</span>${tcpTag}`;
+    }
+    if (!silentToast) {
+      if (isLive) toast(`${(p && p.name) || 'VPN'}: ${r.ping}${r.ip_out ? ' · ' + r.ip_out : ''}`);
+      else toast((r && r.error) || 'Máy chủ không phản hồi', true);
     }
   } catch (e) {
+    const curEl = document.getElementById('vi_' + id);
+    if (curEl) curEl.innerHTML = '<span style="color:var(--red);font-weight:600">● Lỗi kết nối khi kiểm tra máy chủ</span>';
+    if (!silentToast) toast('Lỗi kết nối khi kiểm tra máy chủ', true);
   } finally {
     lk.release();
   }
@@ -246,7 +265,10 @@ async function vpnTestAll() {
   const lk = lockBtn(trigger, 'Đang test tất cả…');
   if (lk.blocked) return;
   try {
-    for (const p of (S.data.proxies || [])) await vpnTestOne(p.id, null);
+    const list = ((S && S.data && S.data.proxies) || []).slice();
+    for (const p of list) await vpnTestOne(p.id, null, true);
+    const liveN = ((S && S.data && S.data.proxies) || []).filter(x => x.status === 'Live').length;
+    toast(`Đã kiểm tra ${list.length} máy chủ: ${liveN} hoạt động`);
   } finally {
     lk.release();
   }
@@ -498,43 +520,155 @@ async function otaUpload() {
   }
 }
 
-// ---- Tab Kiểm tra Ping tới địa chỉ / IP (kiểm tra kết nối mạng Internet) ----
-let PING_UI = { host: '1.1.1.1', count: 4, port: 443, res: null };
+// ---- Tab Kiểm tra Ping trực quan & Kiểm tra IPv4 thực tế ----
+let PING_UI = { host: 'google.com', count: 4, port: 443, route: 'auto', res: null, ipRes: null };
+
+function _pingBarsHtml(samples) {
+  if (!samples || !samples.length) return '<span class="mute" style="font-size:12px">Chưa có dữ liệu mẫu</span>';
+  const okVals = samples.filter(v => typeof v === 'number' && v >= 0);
+  const maxV = Math.max(50, ...okVals);
+  return `<div style="display:flex;align-items:flex-end;gap:8px;height:78px;padding:8px 6px 4px;background:rgba(15,23,42,0.04);border-radius:10px;margin:8px 0">
+    ${samples.map((v, i) => {
+      const ok = typeof v === 'number' && v >= 0;
+      const pct = ok ? Math.max(16, Math.min(100, Math.round((v / maxV) * 100))) : 16;
+      const col = !ok ? '#dc2626' : (v <= 80 ? '#16a34a' : (v <= 180 ? '#d97706' : '#dc2626'));
+      return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0">
+        <span class="mono" style="font-size:11px;font-weight:700;color:${col}">${ok ? (v + 'ms') : 'Lỗi'}</span>
+        <div style="width:100%;max-width:44px;height:42px;display:flex;align-items:flex-end;justify-content:center">
+          <div style="width:100%;height:${pct}%;background:${col};border-radius:6px 6px 2px 2px;opacity:${ok ? '0.92' : '0.45'}"></div>
+        </div>
+        <span class="mute mono" style="font-size:10px">#${i + 1}</span>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
 
 function vPing() {
   const r = PING_UI.res;
-  const presets = ['1.1.1.1', '8.8.8.8', 'google.com', 'vnexpress.net', 'youtube.com'];
-  let resHtml = '<p class="hint" style="margin:0">Nhập địa chỉ tên miền hoặc IP rồi bấm <b>Kiểm tra Ping</b> để đo độ trễ và kiểm tra kết nối Internet từ router.</p>';
+  const ipr = PING_UI.ipRes;
+  const presets = ['1.1.1.1', '8.8.8.8', 'google.com', 'vnexpress.net', 'youtube.com', 'facebook.com'];
+
+  let ipCardHtml = `<p class="hint" style="margin:0">Bấm <b>Kiểm tra IPv4 thực tế</b> để xem chính xác địa chỉ IPv4 công khai đang ra Internet (phân biệt rõ IP thoát qua VPN và IP gốc từ mạng WAN/4G).</p>`;
+  if (ipr && ipr.ok) {
+    const vpnBox = ipr.vpn_running
+      ? (ipr.vpn && ipr.vpn.ok
+        ? `<div class="ota-box has-upd" style="margin:0">
+            <div class="mute" style="font-size:11.5px;margin-bottom:3px">IPv4 thực tế qua VPN (${esc(ipr.vpn_name || 'VPN')})</div>
+            <div class="mono" style="font-size:18px;font-weight:800;color:var(--ok)">${esc(ipr.vpn.ip)}</div>
+            <div class="mute" style="font-size:12px;margin-top:4px">${esc(ipr.vpn.country || '—')}${ipr.vpn.isp ? ' · ' + esc(ipr.vpn.isp) : ''}${ipr.vpn.ms > 0 ? ' · ' + ipr.vpn.ms + 'ms' : ''}</div>
+          </div>`
+        : `<div class="ota-box err" style="margin:0">
+            <div class="mute" style="font-size:11.5px;margin-bottom:3px">IPv4 qua VPN</div>
+            <b>${esc((ipr.vpn && ipr.vpn.error) || 'Không lấy được IPv4 qua VPN')}</b>
+          </div>`)
+      : `<div class="ota-box" style="margin:0">
+          <div class="mute" style="font-size:11.5px;margin-bottom:3px">Đường hầm VPN</div>
+          <b>Đang tắt</b> <span class="mute">(thiết bị đang đi trực tiếp)</span>
+        </div>`;
+
+    const wanBox = (ipr.wan && ipr.wan.ok)
+      ? `<div class="ota-box" style="margin:0">
+          <div class="mute" style="font-size:11.5px;margin-bottom:3px">IPv4 đường mạng gốc (WAN / 4G)</div>
+          <div class="mono" style="font-size:18px;font-weight:800">${esc(ipr.wan.ip)}</div>
+          <div class="mute" style="font-size:12px;margin-top:4px">${esc(ipr.wan.country || '—')}${ipr.wan.isp ? ' · ' + esc(ipr.wan.isp) : ''}${ipr.wan.ms > 0 ? ' · ' + ipr.wan.ms + 'ms' : ''}</div>
+        </div>`
+      : `<div class="ota-box" style="margin:0">
+          <div class="mute" style="font-size:11.5px;margin-bottom:3px">IPv4 đường mạng gốc (WAN / 4G)</div>
+          <b>Không truy cập trực tiếp</b> <span class="mute">(SIM 4G không data nền / chỉ ra mạng qua VPN)</span>
+        </div>`;
+
+    const badge = ipr.vpn_running
+      ? (ipr.protected ? '<span class="tag g">Đang ẩn IP gốc qua VPN</span>' : '<span class="tag a">Kiểm tra lại VPN</span>')
+      : (ipr.effective_ip ? '<span class="tag b">Đang dùng IP mạng gốc</span>' : '<span class="tag r">Chưa có Internet</span>');
+
+    ipCardHtml = `
+      <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span>IPv4 đang ra Internet: <b class="mono">${esc(ipr.effective_ip || 'Không có')}</b></span>
+        ${badge}
+        ${ipr.effective_ip ? `<button type="button" class="btn s g n" onclick="copyText('${esc(ipr.effective_ip)}','IPv4')">Sao chép IP</button>` : ''}
+      </div>
+      <div class="grid g2" style="margin-bottom:0">${vpnBox}${wanBox}</div>`;
+  }
+
+  let resHtml = '<p class="hint" style="margin:0">Nhập địa chỉ tên miền hoặc IP rồi bấm <b>Kiểm tra Ping</b> để xem biểu đồ độ trễ từng gói tin trực quan (TCP &amp; ICMP).</p>';
   if (r) {
     const ok = !!r.reachable;
-    const avgTxt = r.avg_ms != null ? `${r.avg_ms} ms` : '—';
-    const minMax = (r.min_ms != null && r.max_ms != null) ? `${r.min_ms} / ${r.avg_ms} / ${r.max_ms} ms` : '—';
-    const tcpTxt = (r.tcp_port > 0)
-      ? (r.tcp_ms >= 0 ? `<span class="tag g mono">TCP:${r.tcp_port} · ${r.tcp_ms} ms</span>` : `<span class="tag r">TCP:${r.tcp_port} lỗi</span>`)
-      : '—';
+    const tcpOk = (r.tcp_ok || 0) > 0;
+    const icmpOk = (r.received || 0) > 0;
+    const routeLbl = r.route_used === 'vpn' ? 'Qua đường hầm VPN' : 'Trực tiếp WAN / 4G';
+    const bestMs = tcpOk ? `${r.tcp_avg} ms` : (icmpOk && r.avg_ms != null ? `${r.avg_ms} ms` : 'Timeout');
+    const icmpNote = (!icmpOk && tcpOk)
+      ? `<div class="mute" style="font-size:12px;margin-top:4px;color:var(--amb)">Nhà mạng / máy chủ chặn gói ICMP Ping — nhưng kết nối <b>TCP:${esc(r.tcp_port)}</b> vẫn thông ổn định (${esc(r.tcp_ok)}/${esc(r.tcp_sent)} gói, TB ${esc(r.tcp_avg)} ms).</div>`
+      : '';
+    const icmpSamplesFull = [];
+    for (let i = 0; i < (r.sent || 0); i++) {
+      icmpSamplesFull.push(i < (r.icmp_samples || []).length ? r.icmp_samples[i] : -1);
+    }
+
     resHtml = `
       <div class="ota-box ${ok ? 'has-upd' : 'err'}" style="margin-bottom:12px">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
           <b>${ok ? 'Kết nối thông' : 'Không phản hồi'} — <span class="mono">${esc(r.host)}</span>${r.ip && r.ip !== r.host ? ` (${esc(r.ip)})` : ''}</b>
-          <span class="tag ${ok ? 'g' : 'r'}">${ok ? ('Ping ' + avgTxt) : 'Timeout'}</span>
-          ${tcpTxt}
+          <span class="tag ${ok ? 'g' : 'r'}">${esc(bestMs)}</span>
+          <span class="tag b">${routeLbl}</span>
         </div>
-        <div class="mute" style="font-size:12px">
-          Gói tin: <b>${esc(r.received)}/${esc(r.sent)}</b> nhận · Mất gói: <b>${esc(r.loss_pct)}%</b> · Min / Avg / Max: <b class="mono">${esc(minMax)}</b>
+        ${icmpNote}
+      </div>
+
+      <div class="grid g2" style="margin-bottom:12px">
+        <div class="item" style="margin:0">
+          <div class="ih" style="justify-content:space-between">
+            <b>Kết nối TCP cổng ${esc(r.tcp_port || '—')} (${routeLbl})</b>
+            <span class="tag ${tcpOk ? 'g' : 'r'}">${r.tcp_port > 0 ? (tcpOk ? `${r.tcp_ok}/${r.tcp_sent} gói · ${r.tcp_avg}ms` : 'Không phản hồi') : 'Đã tắt'}</span>
+          </div>
+          ${r.tcp_port > 0 ? _pingBarsHtml(r.tcp_samples) : '<span class="mute">Cổng TCP = 0 (bỏ qua)</span>'}
+          <div class="mute" style="font-size:12px">
+            Min / TB / Max: <b class="mono">${r.tcp_min != null ? `${r.tcp_min} / ${r.tcp_avg} / ${r.tcp_max} ms` : '—'}</b> · Jitter: <b class="mono">${r.tcp_jitter != null && tcpOk ? r.tcp_jitter + ' ms' : '—'}</b> · Mất: <b>${esc(r.tcp_loss_pct ?? 100)}%</b>
+          </div>
+        </div>
+
+        <div class="item" style="margin:0">
+          <div class="ih" style="justify-content:space-between">
+            <b>ICMP Ping trực tiếp (WAN / 4G)</b>
+            <span class="tag ${icmpOk ? 'g' : (tcpOk ? 'a' : 'r')}">${icmpOk ? `${r.received}/${r.sent} gói · ${r.avg_ms}ms` : (tcpOk ? 'Chặn ICMP' : 'Mất 100%')}</span>
+          </div>
+          ${_pingBarsHtml(icmpSamplesFull)}
+          <div class="mute" style="font-size:12px">
+            Min / TB / Max: <b class="mono">${r.min_ms != null ? `${r.min_ms} / ${r.avg_ms} / ${r.max_ms} ms` : '—'}</b> · Nhận: <b>${esc(r.received)}/${esc(r.sent)}</b> · Mất: <b>${esc(r.loss_pct)}%</b>
+          </div>
         </div>
       </div>
-      <pre class="mono" style="margin:0;padding:12px;border-radius:10px;background:#0f172a;color:#e2e8f0;font-size:12px;overflow:auto;max-height:280px;white-space:pre-wrap">${esc(r.output || '')}</pre>`;
+
+      <details>
+        <summary class="mute" style="cursor:pointer;font-size:12.5px;margin-bottom:6px">Xem chi tiết log lệnh ICMP Ping</summary>
+        <pre class="mono" style="margin:0;padding:12px;border-radius:10px;background:#0f172a;color:#e2e8f0;font-size:12px;overflow:auto;max-height:240px;white-space:pre-wrap">${esc(r.output || '')}</pre>
+      </details>`;
   }
+
   return `
   <div class="card">
+    <h2><span class="ch-ic">${ico('lan', 18)} Kiểm tra IPv4 thực tế</span>
+      <button class="btn s b n" onclick="checkRealIpv4()">${ico('refresh', 13)} Kiểm tra IPv4 thực tế</button>
+    </h2>
+    ${ipCardHtml}
+  </div>
+
+  <div class="card">
     <h2><span class="ch-ic">${ico('activity', 18)} Kiểm tra Ping &amp; Kết nối mạng Internet</span></h2>
-    <p class="hint" style="margin:0 0 12px">Đo Ping ICMP và kiểm tra cổng TCP trực tiếp tới bất kỳ tên miền hoặc địa chỉ IP nào để kiểm tra đường truyền mạng.</p>
-    <div class="grid g3" style="margin-bottom:10px">
+    <p class="hint" style="margin:0 0 12px">Đo trực quan từng gói tin kết nối TCP (hỗ trợ đo xuyên qua VPN đang bật hoặc mạng gốc WAN/4G) kèm ICMP Ping tới bất kỳ tên miền hoặc IP nào.</p>
+    <div class="grid g4" style="margin-bottom:10px">
       <div><label for="ping_host">Địa chỉ / Tên miền / IP</label><input id="ping_host" class="mono" value="${esc(PING_UI.host)}" placeholder="vd: 1.1.1.1 hoặc google.com" onkeydown="if(event.key==='Enter'){event.preventDefault();runNetPing()}"></div>
-      <div><label for="ping_cnt">Số gói tin Ping</label>
+      <div><label for="ping_route">Đường kiểm tra TCP</label>
+        <select id="ping_route">
+          <option value="auto" ${PING_UI.route === 'auto' ? 'selected' : ''}>Tự động (Qua VPN nếu đang bật)</option>
+          <option value="vpn" ${PING_UI.route === 'vpn' ? 'selected' : ''}>Chỉ qua đường hầm VPN</option>
+          <option value="direct" ${PING_UI.route === 'direct' ? 'selected' : ''}>Trực tiếp mạng gốc (WAN / 4G)</option>
+        </select>
+      </div>
+      <div><label for="ping_cnt">Số gói tin</label>
         <select id="ping_cnt">${[4, 6, 10].map(n => `<option value="${n}" ${Number(PING_UI.count) === n ? 'selected' : ''}>${n} gói tin</option>`).join('')}</select>
       </div>
-      <div><label for="ping_port">Cổng TCP kiểm tra kèm (0 = bỏ qua)</label><input id="ping_port" type="number" inputmode="numeric" class="mono" value="${esc(PING_UI.port)}" placeholder="443"></div>
+      <div><label for="ping_port">Cổng TCP (0 = tắt)</label><input id="ping_port" type="number" inputmode="numeric" class="mono" value="${esc(PING_UI.port)}" placeholder="443"></div>
     </div>
     <div class="row" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">
       <span class="mute" style="font-size:12px">Thử nhanh:</span>
@@ -545,20 +679,30 @@ function vPing() {
     </div>
   </div>
   <div class="card">
-    <h2>Kết quả kiểm tra</h2>
+    <h2>Kết quả kiểm tra trực quan</h2>
     ${resHtml}
   </div>`;
+}
+
+async function checkRealIpv4() {
+  const r = await go('net_ip', {}, { reload: false, loadingText: 'Đang lấy IPv4…' });
+  if (r && r.ok) {
+    PING_UI.ipRes = r;
+    if (page === 'ping') render();
+  }
 }
 
 async function runNetPing() {
   const host = String(val('ping_host') || '').trim();
   const count = Number(val('ping_cnt') || 4);
   const port = val('ping_port') === '' ? 0 : Number(val('ping_port'));
+  const route = String(val('ping_route') || 'auto');
   if (!host) return toast('Vui lòng nhập tên miền hoặc địa chỉ IP', true);
   PING_UI.host = host;
   PING_UI.count = count;
   PING_UI.port = port;
-  const r = await go('net_ping', { host, count, port }, { reload: false, loadingText: 'Đang ping…' });
+  PING_UI.route = route;
+  const r = await go('net_ping', { host, count, port, route }, { reload: false, loadingText: 'Đang ping…' });
   if (r && r.ok) {
     PING_UI.res = r;
     if (page === 'ping') render();
