@@ -115,7 +115,8 @@ function vVpn() {
       <div>
         <div class="f"><label>Xử lý UDP chống lộ IP</label>
           <select id="vg_udp">
-            <option value="direct" ${st.udp_mode !== 'block' ? 'selected' : ''}>Chặn WebRTC / STUN / QUIC (mượt gọi video &amp; game)</option>
+            <option value="tproxy" ${(!st.udp_mode || st.udp_mode === 'tproxy') ? 'selected' : ''}>Chuyển tiếp UDP qua VPN (TPROXY — Camera DMSS, UltraViewer, P2P)</option>
+            <option value="direct" ${st.udp_mode === 'direct' ? 'selected' : ''}>Chặn WebRTC / STUN / QUIC (UDP khác đi thẳng)</option>
             <option value="block" ${st.udp_mode === 'block' ? 'selected' : ''}>Chặn toàn bộ UDP ngoài VPN (ẩn IP gốc tuyệt đối)</option>
           </select>
         </div>
@@ -172,7 +173,7 @@ function saveVpnGlobal() {
     anti_dns_leak: antiDns,
     anti_ip_leak: antiIp,
     webrtc_all: antiIp,
-    udp_mode: val('vg_udp') || 'direct',
+    udp_mode: val('vg_udp') || 'tproxy',
     mux: !!val('vg_mux'),
     block_domains: '',
     direct_domains: '',
@@ -191,7 +192,7 @@ function vpnQuickGlobal(pid, on) {
     anti_dns_leak: st.anti_dns_leak !== false,
     anti_ip_leak: st.anti_ip_leak !== false,
     webrtc_all: st.anti_ip_leak !== false,
-    udp_mode: st.udp_mode || 'direct',
+    udp_mode: st.udp_mode || 'tproxy',
     mux: !!st.mux,
     block_domains: '',
     direct_domains: '',

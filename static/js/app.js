@@ -215,7 +215,7 @@ function openDevSplash5s() {
   clearDevSplashTimers();
   modal(`
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
-      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.2.0')}</h2>
+      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.3.0')}</h2>
       <span class="tag b mono" id="dev-sp-cnt">Tự đóng sau 5s</span>
     </div>
     <p class="hint" style="margin:0 0 12px">Cảm ơn bạn đã sử dụng phần mềm! Nếu thấy hữu ích, hãy ủng hộ tác giả một ly cà phê để tiếp tục phát triển các bản cập nhật mới.</p>

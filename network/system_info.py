@@ -137,7 +137,24 @@ def wan_devs():
 
 
 def has_tproxy():
-    return False
+    """Kiểm tra thực tế router có hỗ trợ iptables UDP TPROXY (iptables-mod-tproxy + kmod-ipt-tproxy) hay không."""
+    out = run_cmd("iptables -j TPROXY -h 2>&1")
+    if '--on-port' not in out:
+        return False
+    try:
+        if os.path.exists('/proc/net/ip_tables_targets'):
+            if 'TPROXY' in open('/proc/net/ip_tables_targets').read():
+                return True
+    except Exception:
+        pass
+    chk = run_cmd(
+        "(modprobe xt_TPROXY 2>/dev/null || true); "
+        "iptables -w -t mangle -N _KH_TP_CHK 2>/dev/null; "
+        "iptables -w -t mangle -A _KH_TP_CHK -p udp -j TPROXY --on-port 20000 --on-ip 127.0.0.1 --tproxy-mark 0x20000/0x20000 2>/dev/null && echo KH_TP_OK; "
+        "iptables -w -t mangle -F _KH_TP_CHK 2>/dev/null; "
+        "iptables -w -t mangle -X _KH_TP_CHK 2>/dev/null"
+    )
+    return 'KH_TP_OK' in chk
 
 
 def has_ipset():

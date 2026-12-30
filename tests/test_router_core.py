@@ -700,6 +700,108 @@ class TestKhanhOsLite(unittest.TestCase):
         self.assertIn('/root/router_ui/ota.json', sysup_block)
         self.assertNotIn('khanh_os.pkg', sysup_block)
 
+    def test_13_dmss_ultraviewer_udp_tproxy_and_no_tcp_sniffing(self):
+        """Kiểm tra fix Camera DMSS & UltraViewer qua VPN/Proxy:
+        - UDP TPROXY chuyển tiếp P2P DMSS & UltraViewer UDP 2112 qua đường hầm VPN/Proxy
+          (không đụng DNS chống rò rỉ cổng 53, giữ nguyên chặn WebRTC & Kill-Switch).
+        - Tắt TCP payload sniffing (http/tls) tránh treo giao thức nhị phân UltraViewer & DMSS,
+          tăng bộ đệm (bufferSize) và thời gian giữ kết nối (handshake/connIdle).
+        """
+        import json
+        import network.system_info as si
+        import proxy.firewall as fw
+        import proxy.xray_mgr as xm
+        from core.store import load_proxy_data, save_proxy_data
+
+        # 1. Kiểm tra phát hiện has_tproxy() thực tế
+        with patch.object(si, 'run_cmd', side_effect=['TPROXY target options:\n  --on-port port\n  --on-ip ip', 'KH_TP_OK']), \
+             patch('os.path.exists', return_value=False):
+            self.assertTrue(si.has_tproxy())
+        with patch.object(si, 'run_cmd', return_value='iptables: No target by that name'):
+            self.assertFalse(si.has_tproxy())
+
+        # 2. Kiểm tra Xray config: tắt HOÀN TOÀN sniffing trên cả TCP & UDP, không FakeDNS, tăng buffer & timeouts, mở in_udp TPROXY
+        px = {'id': 'px_cam', 'name': 'VN-VPN', 'type': 'vless', 'ip': '203.0.113.10', 'port': '443', 'uuid': '11111111-1111-1111-1111-111111111111'}
+        pt = {'web': 10000, 'dns': 10001, 'udp': 20000}
+
+        for dm in ('exit', 'custom'):
+            conf = xm.build_proxy_config(px, pt, {'dns_mode': dm, 'udp_mode': 'tproxy'}, use_tproxy=True, compat_tier=0)
+            lvl0 = conf['policy']['levels']['0']
+            self.assertGreaterEqual(lvl0['bufferSize'], 64)
+            self.assertGreaterEqual(lvl0['connIdle'], 300)
+            self.assertGreaterEqual(lvl0['handshake'], 8)
+            self.assertNotIn('fakedns', conf)
+            in_web = next(i for i in conf['inbounds'] if i['tag'] == 'in_web_px_cam')
+            in_udp = next(i for i in conf['inbounds'] if i['tag'] == 'in_udp_px_cam')
+            self.assertEqual(in_web['listen'], '0.0.0.0')
+            self.assertEqual(in_web['sniffing'], {'enabled': False})
+            self.assertEqual(in_udp['listen'], '0.0.0.0')
+            self.assertEqual(in_udp['settings'], {'network': 'udp', 'followRedirect': True})
+            self.assertEqual(in_udp['streamSettings']['sockopt']['tproxy'], 'tproxy')
+            self.assertEqual(in_udp['sniffing'], {'enabled': False})
+            # Route đưa cả in_web, in_dns và in_udp vào out_px_cam
+            last_rule = conf['routing']['rules'][-1]
+            self.assertIn('in_web_px_cam', last_rule['inboundTag'])
+            self.assertIn('in_dns_px_cam', last_rule['inboundTag'])
+            self.assertIn('in_udp_px_cam', last_rule['inboundTag'])
+            self.assertEqual(last_rule['outboundTag'], 'out_px_cam')
+
+        # 3. Kiểm tra Firewall iptables UDP TPROXY + DNS 53 + WebRTC + Kill-Switch
+        d = load_proxy_data()
+        self.assertEqual(d['settings']['udp_mode'], 'tproxy')
+        d['proxies'].append(px)
+        d['settings']['global_on'] = True
+        d['settings']['global_proxy'] = 'px_cam'
+        d['settings']['anti_dns_leak'] = True
+        d['settings']['anti_ip_leak'] = True
+        save_proxy_data(d)
+
+        cmds = []
+        with patch.object(fw, 'run_batch', side_effect=lambda c: cmds.extend(c) or 0), \
+             patch.object(fw, 'run_cmd', return_value=''), \
+             patch.object(si, 'all_seen_devices', return_value=[]), \
+             patch.object(si, 'lan_net', return_value=('192.168.5', '192.168.5.1')), \
+             patch.object(si, 'has_tproxy', return_value=True), \
+             patch.object(si, 'has_ipset', return_value=False), \
+             patch.object(si, 'has_ipt_ext', return_value=True):
+            fw.sync_iptables(load_proxy_data(), {'px_cam': pt}, {'px_cam'})
+        joined = '\n'.join(cmds)
+
+        # Phải bật policy routing & TPROXY UDP (cổng 20000, mark 0x20000/0x20000)
+        self.assertIn('ip rule add fwmark 0x20000/0x20000 lookup 233', joined)
+        self.assertIn('ip route replace local 0.0.0.0/0 dev lo table 233', joined)
+        self.assertIn('-p udp -j TPROXY --on-port 20000 --on-ip 127.0.0.1 --tproxy-mark 0x20000/0x20000', joined)
+        # Loại trừ IP máy chủ VPN và cổng 53,443,853 trước TPROXY để không đụng DNS chống rò rỉ cổng 53
+        self.assertIn('-p udp -d 203.0.113.10 -j RETURN', joined)
+        self.assertIn('-p udp -m multiport --dports 53,443,853 -j RETURN', joined)
+        # Chặn WebRTC STUN PHẢI đứng TRƯỚC TPROXY trong PROXY_MANGLE!
+        idx_stun = joined.index('-p udp -m multiport --dports 3478,3479,5349,5350,19302:19309 -j DROP')
+        idx_tproxy = joined.index('-p udp -j TPROXY --on-port 20000')
+        self.assertLess(idx_stun, idx_tproxy)
+        # Giữ nguyên chuyển hướng DNS 53 -> 5353 & Kill-Switch chặn rò UDP/TCP trên FORWARD
+        self.assertIn('-p udp --dport 53 -j REDIRECT --to-ports 5353', joined)
+        self.assertIn('-s 192.168.5.0/24 -p tcp -j REJECT --reject-with tcp-reset', joined)
+        self.assertIn('-s 192.168.5.0/24 -p udp -j REJECT --reject-with icmp-port-unreachable', joined)
+
+        # 4. Kiểm tra nâng cấp 1 lần từ cấu hình cũ udp_mode='direct' -> 'tproxy' (giữ nguyên 'block')
+        with open(self.db_path, 'w', encoding='utf-8') as f:
+            json.dump({'settings': {'udp_mode': 'direct'}}, f)
+        migrated = load_proxy_data()
+        self.assertEqual(migrated['settings']['udp_mode'], 'tproxy')
+        self.assertTrue(migrated['settings']['udp_tproxy_migrated'])
+        # Nếu người dùng chủ động đặt lại 'direct' sau migration thì phải tôn trọng
+        migrated['settings']['udp_mode'] = 'direct'
+        save_proxy_data(migrated)
+        self.assertEqual(load_proxy_data()['settings']['udp_mode'], 'direct')
+
+        # 5. Kiểm tra gói TPROXY có mặt trong CI build R3P & R3G, sysctl UDP timeout, và UI có lựa chọn TPROXY
+        wf = pathlib.Path(ROOT, '.github', 'workflows', 'build-r3p-rom.yml').read_text(encoding='utf-8')
+        self.assertEqual(wf.count('iptables-mod-tproxy kmod-ipt-tproxy'), 2)
+        prep = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
+        self.assertIn('nf_conntrack_udp_timeout = 60', prep)
+        ui_vpn = pathlib.Path(ROOT, 'static', 'js', 'views_vpn_net.js').read_text(encoding='utf-8')
+        self.assertIn('value="tproxy"', ui_vpn)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

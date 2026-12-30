@@ -190,7 +190,14 @@ def load_proxy_data():
             d.setdefault(k, v)
         for k, v in SETTINGS_DEF.items():
             d['settings'].setdefault(k, v if not isinstance(v, list) else list(v))
-        if _ensure_port_slots(d) and existed:
+        # Nâng cấp một lần từ bản cũ (v15.2.0 mặc định udp_mode='direct') sang 'tproxy' để hỗ trợ DMSS & UltraViewer
+        migrated = False
+        if not d['settings'].get('udp_tproxy_migrated'):
+            if d['settings'].get('udp_mode') == 'direct':
+                d['settings']['udp_mode'] = 'tproxy'
+            d['settings']['udp_tproxy_migrated'] = True
+            migrated = True
+        if (_ensure_port_slots(d) or migrated) and existed:
             try:
                 write_private(PROXY_DB, json.dumps(d))
             except Exception:

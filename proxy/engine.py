@@ -303,11 +303,11 @@ def act_settings(d):
         return bad("Chế độ DNS không hợp lệ")
     if dm == 'custom' and not IP_RE.match(dc):
         return bad("DNS cố định phải là địa chỉ IPv4")
-    um = d.get('udp_mode', 'direct')
+    um = d.get('udp_mode', 'tproxy')
     if um not in ('direct', 'tproxy', 'block'):
         return bad("Chế độ UDP không hợp lệ")
     if um == 'tproxy' and not has_tproxy():
-        return bad("Thiết bị chưa hỗ trợ chế độ UDP qua proxy (hãy chọn UDP đi thẳng hoặc Chặn toàn bộ UDP)")
+        um = 'direct'
     bd = [x.strip() for x in str(d.get('block_domains', '')).replace(',', '\n').splitlines() if x.strip()]
     if not all(DOM_RE.match(x) for x in bd):
         return bad("Tên miền chặn chứa ký tự không hợp lệ")
@@ -336,6 +336,7 @@ def act_settings(d):
         direct_ips=ln('direct_ips', CIDR_RE),
         direct_ports=re.sub(r'[^0-9,:]', '', str(d.get('direct_ports', ''))),
         udp_mode=um,
+        udp_tproxy_migrated=True,
         mux=bool(d.get('mux')),
     )
     save_proxy_data(pd)

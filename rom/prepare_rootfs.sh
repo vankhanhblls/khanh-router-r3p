@@ -60,6 +60,8 @@ net.ipv4.tcp_rmem = 4096 131072 4194304
 net.ipv4.tcp_wmem = 4096 131072 4194304
 net.netfilter.nf_conntrack_max = 32768
 net.netfilter.nf_conntrack_tcp_timeout_established = 1800
+net.netfilter.nf_conntrack_udp_timeout = 60
+net.netfilter.nf_conntrack_udp_timeout_stream = 180
 EOF
 
 # Phân bổ ngắt mạng RPS đều sang cả 4 luồng CPU MT7621 & mở vùng phát Wi-Fi công suất cao khi khởi động

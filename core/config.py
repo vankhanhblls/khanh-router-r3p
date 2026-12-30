@@ -2,11 +2,12 @@ import os
 import re
 import threading
 
-VERSION = '15.2.0'
+VERSION = '15.3.0'
 CHANGELOG = (
-    "15.2.0: Thêm vòng quay xử lý & chống nhấn đúp trên toàn bộ nút bấm, ẩn mục Toàn vẹn Firmware khỏi giao diện, "
-    "bổ sung hệ thống kiểm tra & cập nhật firmware từ máy chủ (Thông báo có bản mới / Tự động / Thủ công, "
-    "tự chọn đúng bản R3P hoặc R3G, đối chiếu SHA-256 & tương thích trước khi nạp), và tăng màn hình nhà phát triển sau đăng nhập lên 5 giây."
+    "15.3.0: Fix lỗi xem camera DMSS & kết nối UltraViewer qua VPN/Proxy: bật chuyển tiếp UDP TPROXY "
+    "(tích hợp iptables-mod-tproxy & kmod-ipt-tproxy cho R3P/R3G, giữ nguyên chống rò rỉ DNS cổng 53, "
+    "chặn WebRTC & Kill-Switch), tắt hoàn toàn sniffing tránh treo giao thức nhị phân, tăng bộ đệm "
+    "Xray (64 KB) và thời gian giữ kết nối (handshake 10s, connIdle 600s, conntrack UDP timeout)."
 )
 
 DEFAULT_USER = 'admin'
@@ -70,7 +71,7 @@ SETTINGS_DEF = {
     "direct_domains": [],
     "direct_ips": [],
     "direct_ports": "",
-    "udp_mode": "direct",
+    "udp_mode": "tproxy",
     "mux": False,
     "webrtc_all": True,
 }

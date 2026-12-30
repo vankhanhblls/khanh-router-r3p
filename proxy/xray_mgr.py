@@ -18,7 +18,7 @@ import socket
 import subprocess
 import time
 
-from core.config import DOM_RE, FAKE_NET
+from core.config import DOM_RE
 from core.shell import log
 from proxy.parser import build_outbound, tcp_ping
 
@@ -205,41 +205,63 @@ def _wait_port(port, proc=None, timeout=8.0):
 
 def build_proxy_config(p, pt, settings, use_tproxy, relay_p=None, compat_tier=0):
     """Dựng file cấu hình Xray hoàn chỉnh cho DUY NHẤT 1 proxy `p`.
-    - `compat_tier=0`: chuẩn Xray hiện đại (fakedns mảng + queryStrategy + routeOnly).
-    - `compat_tier=1`: tương thích Xray cũ OpenWrt 21.02 (fakedns object, bỏ queryStrategy/routeOnly).
-    - `compat_tier=2`: tương thích tối đa (tắt fakedns, vẫn dẫn toàn bộ DNS qua `out_<pid>`, không lộ DNS!).
+    - Tắt HOÀN TOÀN sniffing (`enabled: False`) trên cả TCP và UDP để không bị treo kết nối
+      với giao thức nhị phân (UltraViewer, camera DMSS...).
+    - Toàn bộ DNS (cổng 53 -> 5353 -> `in_dns_<pid>`) đi trực tiếp qua đường hầm VPN `out_<pid>`
+      tới `1.1.1.1:53` (hoặc DNS tùy chỉnh), không dùng FakeDNS -> trả IP thật cho P2P DMSS & UltraViewer
+      mà vẫn chống rò rỉ DNS 100%.
+    - Tăng bộ đệm (`bufferSize`: 64 KB) và thời gian giữ kết nối (`handshake`: 10s, `connIdle`: 600s)
+      giúp luồng video DMSS & điều khiển từ xa UltraViewer mượt, không rớt giữa chừng.
+    - `compat_tier=0`: chuẩn Xray hiện đại (kèm sockopt `tcpNoDelay` & `tcpKeepAliveInterval` trên inbound).
+    - `compat_tier=1`: tương thích Xray cũ OpenWrt 21.02 (bỏ sockopt trên inbound TCP).
+    - `compat_tier=2`: tương thích tối đa (bật `compat=True` trên outbound).
     - `relay_p`: nếu `p` chỉ thông khi đi qua 1 VPN/Proxy trung gian (`via_relay`), tự nối `dialerProxy`.
     """
     pid = p['id']
-    exit_dns = (settings.get('dns_mode', 'exit') == 'exit') and (compat_tier < 2)
     dns_addr = settings.get('dns_custom', '1.1.1.1') if settings.get('dns_mode') == 'custom' else '1.1.1.1'
-    sniff = ["http", "tls"] + (["fakedns"] if exit_dns else [])
     lvl = settings.get('xray_log') if settings.get('xray_log') in ('debug', 'info', 'warning', 'error', 'none') else 'none'
 
-    ob = build_outbound(p, f"out_{pid}", bool(settings.get('mux')))
+    ob = build_outbound(p, f"out_{pid}", bool(settings.get('mux')), compat=(compat_tier >= 2))
     extra_obs = []
     if relay_p and relay_p.get('id') != pid:
         rtag = f"relay_{pid}"
         ss = ob.setdefault('streamSettings', {})
         ss.setdefault('sockopt', {})['dialerProxy'] = rtag
-        extra_obs.append(build_outbound(relay_p, rtag, False))
+        extra_obs.append(build_outbound(relay_p, rtag, False, compat=(compat_tier >= 2)))
 
-    sniff_obj = {"enabled": True, "destOverride": sniff}
-    if not exit_dns and compat_tier == 0:
-        sniff_obj["routeOnly"] = True
+    # Tắt HOÀN TOÀN sniffing để không làm treo giao thức nhị phân UltraViewer & DMSS
+    sniff_off = {"enabled": False}
+
+    web_inbound = {
+        "listen": "0.0.0.0",
+        "port": pt['web'],
+        "protocol": "dokodemo-door",
+        "settings": {"network": "tcp", "followRedirect": True},
+        "sniffing": dict(sniff_off),
+        "tag": f"in_web_{pid}",
+    }
+    if compat_tier == 0:
+        web_inbound["streamSettings"] = {
+            "sockopt": {"tcpNoDelay": True, "tcpKeepAliveInterval": 30},
+        }
 
     conf = {
         "log": {"loglevel": lvl},
-        "policy": {"levels": {"0": {"handshake": 4, "connIdle": 120, "bufferSize": 4}}},
+        "policy": {
+            "levels": {
+                "0": {
+                    "handshake": 10,
+                    "connIdle": 600,
+                    "uplinkOnly": 5,
+                    "downlinkOnly": 10,
+                    "bufferSize": 64,
+                }
+            }
+        },
         "inbounds": [
+            web_inbound,
             {
-                "port": pt['web'],
-                "protocol": "dokodemo-door",
-                "settings": {"network": "tcp", "followRedirect": True},
-                "sniffing": sniff_obj,
-                "tag": f"in_web_{pid}",
-            },
-            {
+                "listen": "0.0.0.0",
                 "port": pt['dns'],
                 "protocol": "dokodemo-door",
                 "settings": {"network": "tcp,udp", "address": dns_addr, "port": 53},
@@ -255,28 +277,17 @@ def build_proxy_config(p, pt, settings, use_tproxy, relay_p=None, compat_tier=0)
         "routing": {"rules": []},
     }
 
-    dns_rules = []
-    tags = [f"in_web_{pid}"] + ([] if exit_dns else [f"in_dns_{pid}"])
-
-    if exit_dns:
-        if compat_tier == 0:
-            conf["fakedns"] = [{"ipPool": FAKE_NET, "poolSize": 65535}]
-            conf["dns"] = {"servers": ["fakedns", "1.1.1.1"], "queryStrategy": "UseIPv4"}
-        else:
-            conf["fakedns"] = {"ipPool": FAKE_NET, "poolSize": 65535}
-            conf["dns"] = {"servers": ["fakedns", "1.1.1.1"]}
-        conf["outbounds"].append({"protocol": "dns", "tag": "dns-out"})
-        dns_rules.append({"type": "field", "inboundTag": [f"in_dns_{pid}"], "outboundTag": "dns-out"})
-        # DNS nội bộ của chính Xray instance này LUÔN đi qua chính out_<pid> (không bao giờ chéo proxy khác!)
-        dns_rules.append({"type": "field", "port": 53, "outboundTag": f"out_{pid}"})
+    # Toàn bộ TCP, DNS (chống rò rỉ qua in_dns -> out_<pid>) và UDP TPROXY đều đi qua chính out_<pid>
+    tags = [f"in_web_{pid}", f"in_dns_{pid}"]
 
     if use_tproxy:
         conf["inbounds"].append({
+            "listen": "0.0.0.0",
             "port": pt['udp'],
             "protocol": "dokodemo-door",
             "settings": {"network": "udp", "followRedirect": True},
             "streamSettings": {"sockopt": {"tproxy": "tproxy"}},
-            "sniffing": ({"enabled": True, "destOverride": ["fakedns"]} if exit_dns else {"enabled": False}),
+            "sniffing": dict(sniff_off),
             "tag": f"in_udp_{pid}",
         })
         tags.append(f"in_udp_{pid}")
@@ -285,8 +296,7 @@ def build_proxy_config(p, pt, settings, use_tproxy, relay_p=None, compat_tier=0)
     dd = [x for x in settings.get('direct_domains', []) if DOM_RE.match(x)]
 
     conf["routing"]["rules"] = (
-        dns_rules
-        + [{"type": "field", "network": "udp", "port": 443, "outboundTag": "block"}]
+        [{"type": "field", "network": "udp", "port": 443, "outboundTag": "block"}]
         + ([{"type": "field", "domain": blk, "outboundTag": "block"}] if blk else [])
         + ([{"type": "field", "domain": dd, "outboundTag": "direct"}] if dd else [])
         + [{"type": "field", "inboundTag": tags, "outboundTag": f"out_{pid}"}]

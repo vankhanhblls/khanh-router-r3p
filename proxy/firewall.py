@@ -229,7 +229,7 @@ def compute_changed_targets(data, plan):
 
     new_global = (bool(s.get('global_on')), str(s.get('global_proxy') or ''))
     new_opts = (
-        s.get('udp_mode', 'direct'),
+        s.get('udp_mode', 'tproxy'),
         tuple(s.get('direct_ips', [])),
         str(s.get('direct_ports', '')),
         bool(s.get('webrtc_all')),
@@ -419,7 +419,7 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
     from network.system_info import has_ipset, has_ipt_ext, has_tproxy
 
     s = data['settings']
-    udp_mode = s.get('udp_mode', 'direct')
+    udp_mode = s.get('udp_mode', 'tproxy')
     if udp_mode == 'tproxy' and not has_tproxy():
         udp_mode = 'direct'
     use_set = has_ipset()
@@ -499,14 +499,22 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
     for sn in plan['g_dead']:
         dead_entries.append((f"-s {sn}", 'global'))
 
+    # Danh sách IP máy chủ VPN/Proxy đang chạy để loại trừ khỏi vòng lặp định tuyến TCP/UDP
+    active_proxy_ips = set()
+    pmap_fw = {p['id']: p for p in data.get('proxies', [])}
+    for pid in ready_pids:
+        pip = str((pmap_fw.get(pid) or {}).get('ip', '')).strip()
+        if IP_RE.match(pip):
+            active_proxy_ips.add(pip)
+
     # --- Xây dựng các chuỗi nguyên tử ---
-    # A. mangle PREROUTING -> PROXY_MANGLE (WebRTC STUN block + UDP TPROXY)
+    # A. mangle PREROUTING -> PROXY_MANGLE (WebRTC STUN block + UDP TPROXY cho DMSS P2P & UltraViewer 2112)
     mangle_rules = []
-    webrtc_all = bool(s.get('webrtc_all'))
+    webrtc_all = bool(s.get('webrtc_all') or s.get('anti_ip_leak', True))
     if webrtc_all:
         for bm in bypass_matches:
             mangle_rules.append(f"{bm} -j RETURN")
-    # Chặn STUN/TURN cho các mục tiêu bật chặn WebRTC
+    # Chặn STUN/TURN cho các mục tiêu bật chặn WebRTC (ưu tiên TRƯỚC TPROXY để giữ nguyên chống lộ WebRTC!)
     webrtc_matches = []
     for sn in plan['webrtc_subnets']:
         webrtc_matches.append(f"-s {sn}")
@@ -527,9 +535,12 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
 
     has_tproxy_active = (udp_mode == 'tproxy' and bool(active_entries))
     if has_tproxy_active:
-        # Wi-Fi ảo ưu tiên trước bypass
+        # Loại trừ mạng nội bộ, IP máy chủ VPN/Proxy, direct rules và cổng DNS 53 / QUIC 443 / DoQ 853
+        # (giữ nguyên chống rò rỉ DNS cổng 53 ở nat PREROUTING -> 5353 & chặn QUIC/DoQ ở filter FORWARD)
         for n in PRIVATE_NETS:
             mangle_rules.append(f"-p udp -d {n} -j RETURN")
+        for pip in sorted(active_proxy_ips):
+            mangle_rules.append(f"-p udp -d {pip} -j RETURN")
         for n in dips:
             mangle_rules.append(f"-p udp -d {n} -j RETURN")
         if dp:
@@ -537,14 +548,19 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
         if use_set:
             mangle_rules.append("-p udp -m set --match-set khanh_direct dst -j RETURN")
         mangle_rules.append("-p udp -m multiport --dports 53,443,853 -j RETURN")
+        # Wi-Fi ảo ưu tiên trước bypass
         for m_expr, pid, kind in active_entries:
             if kind == 'wifi':
-                mangle_rules.append(f"{m_expr} -p udp -j TPROXY --on-port {ports[pid]['udp']} --tproxy-mark {TPROXY_MARK}")
+                mangle_rules.append(
+                    f"{m_expr} -p udp -j TPROXY --on-port {ports[pid]['udp']} --on-ip 127.0.0.1 --tproxy-mark {TPROXY_MARK}"
+                )
         for bm in bypass_matches:
             mangle_rules.append(f"{bm} -j RETURN")
         for m_expr, pid, kind in active_entries:
             if kind != 'wifi':
-                mangle_rules.append(f"{m_expr} -p udp -j TPROXY --on-port {ports[pid]['udp']} --tproxy-mark {TPROXY_MARK}")
+                mangle_rules.append(
+                    f"{m_expr} -p udp -j TPROXY --on-port {ports[pid]['udp']} --on-ip 127.0.0.1 --tproxy-mark {TPROXY_MARK}"
+                )
 
     # B. nat PREROUTING -> PROXY_REDIRECT (DNS + DoT + TCP Redirect)
     nat_rules = []
@@ -582,12 +598,6 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
             nat_rules.append(f"{m_expr} -p udp --dport 53 -j REDIRECT --to-ports 5353")
 
     # Loại trừ mạng nội bộ, IP máy chủ VPN đang chạy (tránh vòng lặp/chặn ping máy chủ VPN) & direct rules cho TCP
-    active_proxy_ips = set()
-    pmap_fw = {p['id']: p for p in data.get('proxies', [])}
-    for pid in ready_pids:
-        pip = str((pmap_fw.get(pid) or {}).get('ip', '')).strip()
-        if IP_RE.match(pip):
-            active_proxy_ips.add(pip)
     for n in PRIVATE_NETS:
         nat_rules.append(f"-d {n} -j RETURN")
     for pip in sorted(active_proxy_ips):
@@ -740,6 +750,8 @@ def sync_iptables(data, ports, ready_pids, extra_changed_macs=None, extra_change
             f"ip rule add fwmark {TPROXY_MARK} lookup {TPROXY_TABLE}",
             f"ip route replace local 0.0.0.0/0 dev lo table {TPROXY_TABLE}",
         ]
+    else:
+        C.append(f"ip route flush table {TPROXY_TABLE} 2>/dev/null || true")
 
     # Hoán đổi nguyên tử các chuỗi (KHÔNG có khoảng hở!)
     C += atomic_chain_cmds('mangle', 'PROXY_MANGLE', 'PREROUTING', mangle_rules)
@@ -822,6 +834,7 @@ def sync_extra():
         dev_blk.append(f"-m mac --mac-source {m} -j DROP")
         dev_blk_in.append(f"-m mac --mac-source {m} -p tcp --dport 10000:19999 -j DROP")
         dev_blk_in.append(f"-m mac --mac-source {m} -p udp --dport 20000:29999 -j DROP")
+        dev_blk_in.append(f"-m mac --mac-source {m} -m mark --mark {TPROXY_MARK} -j DROP")
     C = []
     C += atomic_chain_cmds('filter', 'DEV_BLOCK', 'FORWARD', dev_blk)
     C += atomic_chain_cmds('filter', 'DEV_BLOCK_IN', 'INPUT', dev_blk_in)

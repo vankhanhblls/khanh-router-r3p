@@ -85,7 +85,7 @@ jobs:
           bash rom/prepare_rootfs.sh "$PWD" "$PWD/ib/files" "3.9" "r3p" "$KEY_DIR"
 
           cd ib
-          CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra ip6tables-extra kmod-ip6tables-extra ip-full iw xray-core"
+          CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra iptables-mod-tproxy kmod-ipt-tproxy ip6tables-extra kmod-ip6tables-extra ip-full iw xray-core"
           LTE_PKGS="kmod-usb-core kmod-usb2 kmod-usb3 usbutils kmod-usb-net kmod-usb-net-cdc-mbim umbim kmod-usb-net-qmi-wwan uqmi kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-huawei-cdc-ncm kmod-usb-serial kmod-usb-serial-option kmod-usb-serial-wwan comgt comgt-ncm"
           REMOVE_PKGS="-luci -luci-ssl -uhttpd -uhttpd-mod-ubus -usb-modeswitch"
 
@@ -132,6 +132,11 @@ jobs:
               exit 1
             fi
           done
+          if ! find "$ROOTFS" -name "*TPROXY*" | grep -q .; then
+            echo "::error::[R3P] THIẾU MODULE TPROXY TRONG ROM!"
+            exit 1
+          fi
+          echo "  [OK] xt_TPROXY (UDP TPROXY)"
           echo "=== R3P SEALED ROOTFS VERIFIED 100%! ==="
 
       - name: Package BreedWeb & Sysupgrade images for Xiaomi R3P
@@ -174,7 +179,7 @@ jobs:
           bash rom/prepare_rootfs.sh "$PWD" "$PWD/ib/files" "3.9" "r3g" "$KEY_DIR"
 
           cd ib
-          CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra ip6tables-extra kmod-ip6tables-extra ip-full iw xray-core"
+          CORE_PKGS="python3 python3-flask curl ca-bundle conntrack iptables-mod-extra kmod-ipt-extra iptables-mod-tproxy kmod-ipt-tproxy ip6tables-extra kmod-ip6tables-extra ip-full iw xray-core"
           LTE_PKGS="kmod-usb-core kmod-usb2 kmod-usb3 usbutils kmod-usb-net kmod-usb-net-cdc-mbim umbim kmod-usb-net-qmi-wwan uqmi kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-huawei-cdc-ncm kmod-usb-serial kmod-usb-serial-option kmod-usb-serial-wwan comgt comgt-ncm"
           REMOVE_PKGS="-luci -luci-ssl -uhttpd -uhttpd-mod-ubus -usb-modeswitch"
 
@@ -221,6 +226,11 @@ jobs:
               exit 1
             fi
           done
+          if ! find "$ROOTFS" -name "*TPROXY*" | grep -q .; then
+            echo "::error::[R3G] THIẾU MODULE TPROXY TRONG ROM!"
+            exit 1
+          fi
+          echo "  [OK] xt_TPROXY (UDP TPROXY)"
           echo "=== R3G SEALED ROOTFS VERIFIED 100%! ==="
 
       - name: Package BreedWeb & Sysupgrade images for Xiaomi R3G

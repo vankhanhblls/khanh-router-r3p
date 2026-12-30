@@ -66,7 +66,7 @@ echo "2. Cai dat cac goi bat buoc..."
 for pkg in python3 python3-flask python3-pip tailscale curl ca-bundle; do
     install_opkg "$pkg"
 done
-for pkg in xray-core conntrack iptables-mod-extra kmod-ipt-extra; do
+for pkg in xray-core conntrack iptables-mod-extra kmod-ipt-extra iptables-mod-tproxy kmod-ipt-tproxy; do
     install_opkg_opt "$pkg"
 done
 
