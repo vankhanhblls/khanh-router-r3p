@@ -129,7 +129,7 @@ cat << EOF > "$OUT_DIR/etc/banner"
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_|  \\___/|____/
 
   KHANH OS v${VER:-15.0.0} — Lite 4G & VPN Edition (${BOARD_LABEL})
-  Web: http://192.168.5.1 · Wi-Fi: KHANH · Sealed RSA-2048
+  Web: http://192.168.5.1 · Wi-Fi: KHANH
  ---------------------------------------------------------------
 EOF
 

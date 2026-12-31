@@ -1,6 +1,6 @@
 # KHANH OS v15.6.0 — Phiên bản Lite 4G & VPN (Đa dòng máy: Xiaomi, Newifi, JCG, HiWiFi, x86/x64 & ARM64)
 
-Bản ROM độc lập siêu nhẹ chuyên dụng cho **Card 4G / USB 4G / USB Tethering / WAN** và **VPN toàn hệ thống** (hỗ trợ xem camera **DMSS**, **UltraViewer** qua UDP TPROXY + tắt hoàn toàn sniffing), tích hợp **mã hóa gói hệ thống (`HMAC-SHA256-CTR`)** và **chữ ký số `RSA-2048-SHA256`** chống bung sửa ROM.
+Bản ROM độc lập siêu nhẹ chuyên dụng cho **Card 4G / USB 4G / USB Tethering / WAN** và **VPN toàn hệ thống** (hỗ trợ xem camera **DMSS**, **UltraViewer** qua UDP TPROXY + tắt hoàn toàn sniffing).
 
 ## Danh sách thiết bị hỗ trợ & cập nhật OTA ngay trong Cài đặt
 Tất cả các dòng máy dưới đây đều **tự nhận diện bo mạch** (bao gồm tự phân biệt **Legacy BIOS vs UEFI** trên x86/x64) để cập nhật trực tiếp trong **Hệ thống → Cập nhật hệ thống** (Tự động / Thủ công / Tải lên tệp `.bin` hoặc `.img.gz`):
@@ -34,17 +34,11 @@ Tất cả các dòng máy dưới đây đều **tự nhận diện bo mạch**
 - **Nâng cấp tab Kiểm tra Ping trực quan & Kiểm tra IPv4 thực tế:** Hiển thị rõ IPv4 công khai thực tế qua VPN và mạng gốc WAN/4G (kèm Quốc gia, ISP, trạng thái Ẩn IP gốc), đo trực quan từng gói tin TCP (qua VPN hoặc WAN) + ICMP với biểu đồ cột độ trễ, Min/TB/Max/Jitter và giải thích rõ khi nhà mạng chặn ICMP.
 - **Fix lỗi Test đường hầm VPN/Proxy & gọn nút Test trong Tab VPN:** Tự động thử chế độ tương thích (`compat=True` cho VLESS/VMess, `socks5://` cho SOCKS5, `--proxy-insecure` cho HTTPS) và ưu tiên kiểm tra qua IP trực tiếp `1.1.1.1` (không phụ thuộc DNS) để khắc phục triệt để lỗi báo `TCP mở nhưng đường hầm không phản hồi`; mỗi máy chủ trong tab VPN chỉ hiển thị nút **Test** gọn nhẹ (bỏ bước test DNS).
 - **Thêm tab Kiểm tra Ping:** Cho phép nhập tên miền hoặc địa chỉ IP bất kỳ để đo Ping ICMP (min/avg/max, tỉ lệ mất gói) kèm kiểm tra cổng TCP ngay trên giao diện router.
-- **Hỗ trợ đa nền tảng & OTA tự động theo đúng bo mạch:** Tự đọc định danh phần cứng + `rom.manifest` + chế độ khởi động BIOS/UEFI, hỗ trợ nâng cấp trực tuyến hoặc tải lên thủ công cả `.bin` lẫn `.img.gz`, đối chiếu SHA-256 & `sysupgrade -T` và giữ nguyên cấu hình 4G, VPN, Wi-Fi.
+- **Hỗ trợ đa nền tảng & OTA tự động theo đúng bo mạch:** Tự nhận diện phần cứng + chế độ khởi động BIOS/UEFI, hỗ trợ nâng cấp trực tuyến hoặc tải lên thủ công cả `.bin` lẫn `.img.gz`, đối chiếu SHA-256 & `sysupgrade -T` và giữ nguyên cấu hình 4G, VPN, Wi-Fi.
 - **Fix lỗi xem camera DMSS & kết nối UltraViewer qua VPN/Proxy:** Hỗ trợ chuyển tiếp **UDP TPROXY** qua đường hầm VPN/Proxy cho P2P DMSS & UltraViewer UDP 2112 (không đụng DNS chống rò rỉ cổng 53, vẫn giữ nguyên chặn WebRTC & Kill-Switch); **tắt hoàn toàn sniffing** tránh treo giao thức nhị phân, tăng bộ đệm Xray (64 KB) và thời gian giữ kết nối.
-- **Tối ưu 4G / USB 4G / USB Tethering / WAN & Wi-Fi công suất cao** cùng **Sơ đồ mạng thời gian thực**, **Test Ping VPN trang chủ**, và **Mã hóa + Chữ ký số RSA-2048**.
+- **Tối ưu 4G / USB 4G / USB Tethering / WAN & Wi-Fi công suất cao** cùng **Sơ đồ mạng thời gian thực** và **Test Ping VPN trang chủ**.
 
 ## Thông số mặc định sau khi nạp ROM
 - **Địa chỉ quản trị:** `http://192.168.5.1`
 - **Wi-Fi mặc định:** `KHANH` (2.4 GHz) và `KHANH_5G` (5 GHz)
 - **Múi giờ:** Luôn cố định **GMT+7 (Asia/Ho_Chi_Minh)**, tự động lấy giờ từ sóng trạm 4G (NITZ) kể cả khi SIM không có data.
-
-## Xác minh chữ ký số file ROM
-Mỗi tệp `.bin` và `.img.gz` đều kèm chữ ký số `.sig` và khóa công khai `rom-signing-public.pem`:
-```bash
-openssl dgst -sha256 -verify rom-signing-public.pem -signature khanh-router-r3g-v15.6.0-breed-factory.bin.sig khanh-router-r3g-v15.6.0-breed-factory.bin
-```

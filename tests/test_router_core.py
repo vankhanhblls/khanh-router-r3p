@@ -486,6 +486,21 @@ class TestKhanhOsLite(unittest.TestCase):
         for req in ('app.py', 'khanh_os.pkg', 'rom.manifest', 'rom.sig'):
             self.assertTrue(os.path.isfile(os.path.join(app_dir, req)))
 
+        # Chống dịch ngược: app.py & khanh_os.pkg KHÔNG được lộ chuỗi nhạy cảm hay cấu trúc plaintext
+        sealed_loader_txt = pathlib.Path(app_dir, 'app.py').read_text(encoding='utf-8')
+        for leak in ('rom.manifest', 'rom.sig', 'khanh_os.pkg', 'RSA-2048', '_K_MASK', '_PUB_N_HEX', 'KHANH-SECURITY'):
+            self.assertNotIn(leak, sealed_loader_txt, f'app.py lộ chuỗi {leak!r}')
+        pkg_raw = pathlib.Path(app_dir, 'khanh_os.pkg').read_bytes()
+        for bin_leak in (b'KHOS1', b'create_app', b'"modules"', b'"assets"'):
+            self.assertNotIn(bin_leak, pkg_raw, f'khanh_os.pkg lộ dữ liệu {bin_leak!r}')
+
+        # Ẩn hoàn toàn thông tin mã hóa / chữ ký khỏi bản cập nhật (HUONG_DAN_UP_BREEDWEB.md), banner & CHANGELOG
+        rel_notes = pathlib.Path(ROOT, 'rom', 'HUONG_DAN_UP_BREEDWEB.md').read_text(encoding='utf-8').lower()
+        prep_banner = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8').split('"$OUT_DIR/etc/banner"', 1)[1].split('EOF', 1)[0].lower()
+        for hidden_note in ('rsa-2048', 'hmac-sha256', 'chữ ký số', 'chống bung', 'chống dịch ngược', 'mã hóa gói', 'rom-signing-public.pem', 'sealed rsa'):
+            self.assertNotIn(hidden_note, rel_notes, f'Không được lộ {hidden_note!r} trong thông tin bản cập nhật!')
+            self.assertNotIn(hidden_note, prep_banner, f'Không được lộ {hidden_note!r} trong /etc/banner!')
+
         # 2. Chạy thử bản ROM đã mã hóa & ký số trong tiến trình Python độc lập
         probe_script = (
             "import sys, os; "
@@ -504,6 +519,11 @@ class TestKhanhOsLite(unittest.TestCase):
         ok_run = subprocess.run([sys.executable, '-c', probe_script], cwd=app_dir, capture_output=True, text=True, env=env, timeout=20)
         self.assertEqual(ok_run.returncode, 0, msg=ok_run.stderr)
         self.assertIn('SEALED_BOOT_OK', ok_run.stdout)
+
+        # Kiểm tra chống debug/inspect khi chạy ROM đã đóng gói
+        dbg_env = dict(env, PYTHONINSPECT='1')
+        dbg_run = subprocess.run([sys.executable, '-c', probe_script], cwd=app_dir, capture_output=True, text=True, env=dbg_env, timeout=20)
+        self.assertEqual(dbg_run.returncode, 77, msg=f'Anti-debug không chặn PYTHONINSPECT! rc={dbg_run.returncode}')
 
         # 3. Giả lập bung ROM chỉnh sửa từng tệp -> BẮT BUỘC từ chối chạy với exit code 77!
         def assert_tamper_refused(rel_path, mutate_fn):
