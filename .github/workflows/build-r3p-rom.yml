@@ -369,11 +369,33 @@ jobs:
           path: dist/*
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "KHANH OS Lite v${{ steps.meta.outputs.ver }} — Xiaomi, Newifi, JCG, HiWiFi, x86/x64 & ARM64"
-          body_path: rom/HUONG_DAN_UP_BREEDWEB.md
-          files: dist/*
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.ver }}
+        run: |
+          set -euo pipefail
+          TITLE="KHANH OS Lite v${VER} — Xiaomi, Newifi, JCG, HiWiFi, x86/x64 & ARM64"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file rom/HUONG_DAN_UP_BREEDWEB.md
+          else
+            gh release create "$TAG" --title "$TITLE" --notes-file rom/HUONG_DAN_UP_BREEDWEB.md
+          fi
+
+          # Upload từng tệp có retry để tránh giới hạn kết nối song song của GitHub Releases API
+          for f in dist/*; do
+            [ -f "$f" ] || continue
+            ok=0
+            for attempt in 1 2 3 4; do
+              if gh release upload "$TAG" "$f" --clobber; then
+                ok=1
+                break
+              fi
+              echo "::warning::Upload $(basename "$f") thất bại (lần $attempt/4), thử lại sau $((attempt * 5))s..."
+              sleep $((attempt * 5))
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "::error::Không thể upload $(basename "$f") lên Release $TAG sau 4 lần thử!"
+              exit 1
+            fi
+          done
