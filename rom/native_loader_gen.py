@@ -91,7 +91,7 @@ class _Q(_IA.MetaPathFinder):
   if mr in self._m:return _IM.ModuleSpec(fn,_L(mr,self._m,self._d,False),is_package=False)
   return None
 def _launch(_g):
- _ar_z=_g.pop('_A',None);_kr=_g.pop('_K',None);_mb=_g.pop('_M',None);_sb=_g.pop('_S',None);_rp=_g.pop('_R','/')
+ _ar_z=_g.pop('_CA',None);_kr=_g.pop('_CK',None);_mb=_g.pop('_CM',None);_sb=_g.pop('_CS',None);_rp=_g.pop('_CR','/')
  if not (_ar_z and _kr and _mb and _sb):_x()
  _Y.argv=['/usr/sbin/khanh-core']
  ar=_Z.decompress(_ar_z);del _ar_z
@@ -559,11 +559,11 @@ int main(void) {{
     void *o_s = p_bytes((const char *)sg_b, (ssize_t)sizeof(_SGE));
     void *o_r = p_unicode(root_prefix);
 
-    p_dictset(d, "_A", o_a); p_decref(o_a);
-    p_dictset(d, "_K", o_k); p_decref(o_k);
-    p_dictset(d, "_M", o_m); p_decref(o_m);
-    p_dictset(d, "_S", o_s); p_decref(o_s);
-    p_dictset(d, "_R", o_r); p_decref(o_r);
+    p_dictset(d, "_CA", o_a); p_decref(o_a);
+    p_dictset(d, "_CK", o_k); p_decref(o_k);
+    p_dictset(d, "_CM", o_m); p_decref(o_m);
+    p_dictset(d, "_CS", o_s); p_decref(o_s);
+    p_dictset(d, "_CR", o_r); p_decref(o_r);
 
     _wipe(ar_z, ct_len); free(ar_z);
     _wipe(k_root, 32);
