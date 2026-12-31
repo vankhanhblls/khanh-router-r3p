@@ -72,7 +72,7 @@ jobs:
           SDK_NAME="openwrt-sdk-21.02.7-ramips-mt7621_gcc-8.4.0_musl.Linux-x86_64"
           SDK_URL="https://downloads.openwrt.org/releases/21.02.7/targets/ramips/mt7621/${SDK_NAME}.tar.xz"
           curl -fSL --retry 3 "$SDK_URL" -o "${SDK_NAME}.tar.xz"
-          tar -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
+          tar --wildcards -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
           rm -f "${SDK_NAME}.tar.xz"
           mv "$SDK_NAME" sdk_mt7621
           export STAGING_DIR="$ROOT_PWD/sdk_mt7621/staging_dir"
@@ -297,7 +297,7 @@ jobs:
             local SDK_NAME="openwrt-sdk-21.02.7-x86-${SUBTARGET}_gcc-8.4.0_musl.Linux-x86_64"
             local SDK_URL="https://downloads.openwrt.org/releases/21.02.7/targets/x86/${SUBTARGET}/${SDK_NAME}.tar.xz"
             curl -fSL --retry 3 "$SDK_URL" -o "${SDK_NAME}.tar.xz"
-            tar -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
+            tar --wildcards -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
             rm -f "${SDK_NAME}.tar.xz"
             mv "$SDK_NAME" "sdk_${BID}"
             export STAGING_DIR="$ROOT_PWD/sdk_${BID}/staging_dir"
@@ -346,7 +346,7 @@ jobs:
           SDK_NAME="openwrt-sdk-21.02.7-rockchip-armv8_gcc-8.4.0_musl.Linux-x86_64"
           SDK_URL="https://downloads.openwrt.org/releases/21.02.7/targets/rockchip/armv8/${SDK_NAME}.tar.xz"
           curl -fSL --retry 3 "$SDK_URL" -o "${SDK_NAME}.tar.xz"
-          tar -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
+          tar --wildcards -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
           rm -f "${SDK_NAME}.tar.xz"
           mv "$SDK_NAME" sdk_arm64
           export STAGING_DIR="$ROOT_PWD/sdk_arm64/staging_dir"
