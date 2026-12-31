@@ -198,7 +198,7 @@ def build_native_launcher(
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ptrace.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -381,9 +381,7 @@ static void _anti_debug(void) {{
         }}
         fclose(f);
     }}
-    if (ptrace(PTRACE_TRACEME, 0, (void *)1, (void *)0) < 0) {{
-        _exit(77);
-    }}
+    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
 }}
 
 {_c_byte_array("_N32", pub_n_bytes[:32])}
