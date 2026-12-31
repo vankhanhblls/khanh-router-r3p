@@ -182,12 +182,16 @@ def verify_runtime_integrity(app_dir=None, strict=True):
             raise IntegrityError("Thiếu khóa công khai RSA-2048 xác thực ROM")
         pub_n = int(pub_n_hex, 16)
 
-        for req_p in (pkg_path, manifest_path, sig_path):
-            if not os.path.isfile(req_p):
-                raise IntegrityError(f"Thiếu thành phần bảo mật ROM: {os.path.basename(req_p)}")
+        if (ctx or {}).get('native') and (ctx or {}).get('manifest_bytes') and (ctx or {}).get('sig_bytes'):
+            manifest_bytes = ctx['manifest_bytes']
+            sig_bytes = ctx['sig_bytes']
+        else:
+            for req_p in (pkg_path, manifest_path, sig_path):
+                if not os.path.isfile(req_p):
+                    raise IntegrityError(f"Thiếu thành phần bảo mật ROM: {os.path.basename(req_p)}")
+            manifest_bytes = open(manifest_path, 'rb').read()
+            sig_bytes = open(sig_path, 'rb').read()
 
-        manifest_bytes = open(manifest_path, 'rb').read()
-        sig_bytes = open(sig_path, 'rb').read()
         if not verify_rsa_sha256(pub_n, pub_e, manifest_bytes, sig_bytes):
             raise IntegrityError("Chữ ký số RSA-2048 của ROM KHÔNG HỢP LỆ")
 

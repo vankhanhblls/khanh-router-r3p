@@ -466,7 +466,7 @@ def _go(_g):
     )
 
 
-def seal_rootfs(rootfs_dir, board, version, key_dir):
+def seal_rootfs(rootfs_dir, board, version, key_dir, native_cc='', native_strip='', py_ver='3.9', allow_test_root=False):
     rootfs_dir = os.path.abspath(rootfs_dir)
     app_dir = os.path.join(rootfs_dir, 'root', 'router_ui')
     if not os.path.isdir(app_dir):
@@ -550,14 +550,6 @@ def seal_rootfs(rootfs_dir, board, version, key_dir):
     k_root = hashlib.pbkdf2_hmac('sha256', master_secret + sys_digest, pub_n_bytes[:32] + pkg_salt, 12000, 32)
     archive_bytes = _pack_binary_bundle(k_root, meta_dict, modules, assets)
     pkg_blob = _encrypt_pkg_v2(k_root, pkg_salt, archive_bytes)
-    pkg_path = os.path.join(app_dir, 'khanh_os.pkg')
-    with open(pkg_path, 'wb') as f:
-        f.write(pkg_blob)
-    try:
-        os.chmod(pkg_path, 0o600)
-    except Exception:
-        pass
-
     # Tự kiểm tra toàn vẹn lớp mã hóa ngoài ngay lập tức
     _iv = pkg_blob[20:36]
     _tag = pkg_blob[36:68]
@@ -568,6 +560,85 @@ def seal_rootfs(rootfs_dir, board, version, key_dir):
         raise RuntimeError('Kiểm tra MAC gói khanh_os.pkg thất bại!')
     if zlib.decompress(_stream_xor(_ke, _iv, _ct)) != archive_bytes:
         raise RuntimeError('Kiểm tra giải mã khanh_os.pkg thất bại!')
+
+    if native_cc:
+        # Chế độ Native ELF: nhúng toàn bộ payload + manifest + chữ ký vào /usr/sbin/khanh-core,
+        # xóa sạch hoàn toàn cây thư mục /root/router_ui khỏi SquashFS!
+        files_map = {}
+        for rel in SYS_KEY_FILES:
+            files_map[rel] = sha256_file(os.path.join(rootfs_dir, rel))
+        rom_only_map = {}
+        for rel in ROM_ONLY_FILES:
+            fp = os.path.join(rootfs_dir, rel)
+            if os.path.isfile(fp):
+                rom_only_map[rel] = sha256_file(fp)
+
+        manifest = {
+            "schema": 2,
+            "version": version,
+            "board": board,
+            "build_id": build_id,
+            "built_at": int(time.time()),
+            "sig_alg": "RSA-2048-SHA256",
+            "enc_alg": "PBKDF2-HMAC-SHA256-CTR-NATIVE",
+            "files": files_map,
+            "rom_only_files": rom_only_map,
+        }
+        manifest_bytes = json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        sig_bytes = _rsa_sign_sha256(key_info, manifest_bytes)
+
+        from rom.native_loader_gen import build_native_launcher
+        native_bin = os.path.join(rootfs_dir, 'usr', 'sbin', 'khanh-core')
+        elf_size = build_native_launcher(
+            out_bin_path=native_bin,
+            cc_cmd=native_cc,
+            strip_cmd=native_strip,
+            pub_n_hex=pub_n_hex,
+            pub_e=pub_e,
+            board=board,
+            build_id=build_id,
+            master_secret=master_secret,
+            k_root=k_root,
+            sys_key_files=SYS_KEY_FILES,
+            pkg_blob=pkg_blob,
+            manifest_bytes=manifest_bytes,
+            sig_bytes=sig_bytes,
+            py_ver=py_ver,
+            allow_root_env=allow_test_root,
+        )
+
+        # Xóa sạch toàn bộ /root/router_ui khỏi SquashFS (không để lại app.py / khanh_os.pkg / manifest / sig)
+        if os.path.isdir(app_dir):
+            shutil.rmtree(app_dir)
+        root_parent = os.path.join(rootfs_dir, 'root')
+        try:
+            if os.path.isdir(root_parent) and not os.listdir(root_parent):
+                os.rmdir(root_parent)
+        except Exception:
+            pass
+
+        print(
+            f"[SEAL-NATIVE-OK] Board={board} v{version} | build_id={build_id} | "
+            f"modules={len(modules)} assets={len(assets)} elf={elf_size}B | "
+            f"signed_files={len(files_map) + len(rom_only_map)} | /root/router_ui REMOVED"
+        )
+        return {
+            "build_id": build_id,
+            "pkg_size": len(pkg_blob),
+            "elf_size": elf_size,
+            "modules": len(modules),
+            "assets": len(assets),
+            "pub_pem": key_info['pub_pem'],
+            "native": True,
+        }
+
+    pkg_path = os.path.join(app_dir, 'khanh_os.pkg')
+    with open(pkg_path, 'wb') as f:
+        f.write(pkg_blob)
+    try:
+        os.chmod(pkg_path, 0o600)
+    except Exception:
+        pass
 
     # 4. Xóa sạch mã nguồn plaintext & tệp tĩnh rời khỏi rootfs ROM
     for d in CODE_DIRS + ASSET_DIRS:
@@ -654,11 +725,24 @@ def main():
     ap.add_argument('--board', default='r3p', help='Mã thiết bị (r3p / r3g)')
     ap.add_argument('--version', default='15.0.0', help='Phiên bản KHANH OS')
     ap.add_argument('--key-dir', required=True, help='Thư mục lưu cặp khóa ký số (nằm NGOÀI rootfs)')
+    ap.add_argument('--native-cc', default='', help='Cross-compiler GCC để biên dịch bộ nạp Native ELF (/usr/sbin/khanh-core)')
+    ap.add_argument('--native-strip', default='', help='Công cụ strip ELF cho kiến trúc đích')
+    ap.add_argument('--py-ver', default='3.9', help='Phiên bản libpython trên thiết bị đích (mặc định 3.9)')
+    ap.add_argument('--allow-test-root', action='store_true', help='Chỉ dùng cho unit test trên Linux host')
     ap.add_argument('--sign-bin', nargs='*', help='Danh sách tệp .bin cần ký số RSA-2048')
     args = ap.parse_args()
 
     if args.rootfs:
-        seal_rootfs(args.rootfs, args.board, args.version, args.key_dir)
+        seal_rootfs(
+            args.rootfs,
+            args.board,
+            args.version,
+            args.key_dir,
+            native_cc=args.native_cc,
+            native_strip=args.native_strip,
+            py_ver=args.py_ver,
+            allow_test_root=args.allow_test_root,
+        )
     if args.sign_bin:
         sign_binaries(args.sign_bin, args.key_dir)
     if not args.rootfs and not args.sign_bin:

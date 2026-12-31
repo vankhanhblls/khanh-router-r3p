@@ -10,6 +10,8 @@ PY_VER="${3:-3.9}"
 BOARD_ID="${4:-r3p}"
 KEY_DIR="${5:-/tmp/khanh_rom_keys}"
 PKG_ARCH="${6:-mipsel_24kc}"
+NATIVE_CC="${7:-}"
+NATIVE_STRIP="${8:-}"
 
 case "$BOARD_ID" in
   r3p)           BOARD_LABEL="Xiaomi Mi Router 3 Pro (R3P)" ;;
@@ -89,6 +91,22 @@ EOF
 chmod 755 "$OUT_DIR/etc/rc.local"
 
 # 4. Dịch vụ tự khởi động KHANH OS
+if [ -n "$NATIVE_CC" ]; then
+cat << 'EOF' > "$OUT_DIR/etc/init.d/khanh-router"
+#!/bin/sh /etc/rc.common
+START=99
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param env TZ=ICT-7
+    procd_set_param command /usr/sbin/khanh-core
+    procd_set_param respawn 3600 5 0
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+EOF
+else
 cat << 'EOF' > "$OUT_DIR/etc/init.d/khanh-router"
 #!/bin/sh /etc/rc.common
 START=99
@@ -103,6 +121,7 @@ start_service() {
     procd_close_instance
 }
 EOF
+fi
 chmod 755 "$OUT_DIR/etc/init.d/khanh-router"
 ln -sf "../init.d/khanh-router" "$OUT_DIR/etc/rc.d/S99khanh-router"
 
@@ -262,12 +281,19 @@ exit 0
 EOF
 chmod 755 "$OUT_DIR/etc/uci-defaults/99-khanh-router-os"
 
-# 8. Mã hóa gói hệ thống (khanh_os.pkg) & ký số RSA-2048 chống bung sửa ROM
-echo "==> Đang mã hóa gói ứng dụng & ký số RSA-2048 cho $BOARD_LABEL..."
-python3 "$SRC_DIR/rom/seal_rom.py" \
-  --rootfs "$OUT_DIR" \
-  --board "$BOARD_ID" \
-  --version "${VER:-15.0.0}" \
+# 8. Mã hóa gói hệ thống & ký số RSA-2048 (biên dịch Native ELF nếu có cross-compiler)
+echo "==> Đang đóng gói bảo mật cho $BOARD_LABEL..."
+SEAL_ARGS=(
+  --rootfs "$OUT_DIR"
+  --board "$BOARD_ID"
+  --version "${VER:-15.0.0}"
   --key-dir "$KEY_DIR"
+  --py-ver "$PY_VER"
+)
+if [ -n "$NATIVE_CC" ]; then
+  SEAL_ARGS+=(--native-cc "$NATIVE_CC")
+  [ -n "$NATIVE_STRIP" ] && SEAL_ARGS+=(--native-strip "$NATIVE_STRIP")
+fi
+python3 "$SRC_DIR/rom/seal_rom.py" "${SEAL_ARGS[@]}"
 
 echo "==> Đã hoàn tất overlay rootfs KHANH OS Lite ($BOARD_LABEL) — đã mã hóa & ký số!"

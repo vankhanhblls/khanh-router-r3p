@@ -86,7 +86,16 @@ def _is_uefi_boot():
 
 
 def _manifest_board_id():
-    """Đọc mã bo mạch chính xác được nhúng lúc build trong `rom.manifest`."""
+    """Đọc mã bo mạch chính xác được nhúng lúc build trong ngữ cảnh sealed hoặc `rom.manifest`."""
+    try:
+        from core.integrity import get_sealed_context
+        ctx = get_sealed_context()
+        if ctx:
+            cb = str(ctx.get('board') or '').strip().lower()
+            if cb:
+                return cb
+    except Exception:
+        pass
     for p in (os.path.join(DIR, 'rom.manifest'), '/root/router_ui/rom.manifest'):
         try:
             if os.path.isfile(p):

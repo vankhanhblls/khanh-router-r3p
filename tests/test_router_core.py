@@ -554,14 +554,70 @@ class TestKhanhOsLite(unittest.TestCase):
         ki = seal_rom._ensure_keypair(key_dir)
         self.assertTrue(verify_rsa_sha256(int(ki['n_hex'], 16), int(ki['e']), open(dummy_bin, 'rb').read(), open(dummy_bin + '.sig', 'rb').read()))
 
-        # 5. Kiểm tra workflow GitHub Actions build cả Xiaomi R3P lẫn Xiaomi R3G
+        # 5. Kiểm tra workflow GitHub Actions build cả Xiaomi R3P lẫn Xiaomi R3G bằng Native ELF (/usr/sbin/khanh-core)
         wf = pathlib.Path(ROOT, '.github', 'workflows', 'build-r3p-rom.yml').read_text(encoding='utf-8')
         self.assertIn('PROFILE="xiaomi_mi-router-3-pro"', wf)
         self.assertIn('PROFILE="xiaomi_mi-router-3g"', wf)
         self.assertIn('khanh-router-r3g-v${VER}-breed-factory.bin', wf)
-        self.assertIn('root/router_ui/khanh_os.pkg', wf)
-        self.assertIn('root/router_ui/rom.sig', wf)
+        self.assertIn('usr/sbin/khanh-core', wf)
+        self.assertIn('usr/lib/libpython3.9.so.1.0', wf)
         self.assertIn('--sign-bin', wf)
+
+        # 6. Trên Linux (GitHub Actions CI), biên dịch & chạy thử thật file nhị phân Native C ELF (/usr/sbin/khanh-core)!
+        if sys.platform.startswith('linux') and shutil.which('gcc'):
+            nat_root = os.path.join(self.tmp.name, 'fake_native_rootfs')
+            nat_app = os.path.join(nat_root, 'root', 'router_ui')
+            os.makedirs(nat_app, exist_ok=True)
+            shutil.copy2(os.path.join(ROOT, 'app.py'), os.path.join(nat_app, 'app.py'))
+            for sub in ('core', 'proxy', 'network', 'web', 'workers', 'templates', 'static'):
+                shutil.copytree(
+                    os.path.join(ROOT, sub),
+                    os.path.join(nat_app, sub),
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+                )
+            for rel, body in sys_stub_files.items():
+                fp = os.path.join(nat_root, rel)
+                os.makedirs(os.path.dirname(fp), exist_ok=True)
+                with open(fp, 'w', encoding='utf-8', newline='\n') as f:
+                    f.write(body)
+            py_mm = f"{sys.version_info.major}.{sys.version_info.minor}"
+            nat_info = seal_rom.seal_rootfs(
+                nat_root, 'x86-64', '15.6.0', key_dir,
+                native_cc=shutil.which('gcc'),
+                native_strip=shutil.which('strip') or '',
+                py_ver=py_mm,
+                allow_test_root=True,
+            )
+            self.assertTrue(nat_info.get('native'))
+            # Toàn bộ /root/router_ui phải biến mất hoàn toàn khỏi SquashFS!
+            self.assertFalse(os.path.exists(nat_app), '/root/router_ui vẫn còn tồn tại sau đóng gói Native ELF!')
+            elf_path = os.path.join(nat_root, 'usr', 'sbin', 'khanh-core')
+            self.assertTrue(os.path.isfile(elf_path))
+            elf_bytes = pathlib.Path(elf_path).read_bytes()
+            self.assertTrue(elf_bytes.startswith(b'\x7fELF'))
+            for leak in (b'rom.manifest', b'khanh_os.pkg', b'create_app', b'KHANH-SECURITY', b'etc/init.d/khanh-router'):
+                self.assertNotIn(leak, elf_bytes, f'Native ELF lộ chuỗi {leak!r}')
+
+            nat_env = {k: v for k, v in os.environ.items() if k not in ('PYTHONPATH', 'LD_PRELOAD', 'PYTHONINSPECT', 'PYTHONSTARTUP')}
+            nat_env['_KH_TEST_ROOT'] = nat_root
+            nat_env['_KH_TEST_PROBE'] = '1'
+            n_ok = subprocess.run([elf_path], capture_output=True, text=True, env=nat_env, timeout=25)
+            self.assertEqual(n_ok.returncode, 0, msg=f'Native ELF boot failed: rc={n_ok.returncode} out={n_ok.stdout} err={n_ok.stderr}')
+            self.assertIn('NATIVE_SEALED_BOOT_OK', n_ok.stdout)
+
+            # Anti-debug: truyền PYTHONINSPECT=1 -> phải thoát 77 ngay lập tức từ C!
+            n_dbg = subprocess.run([elf_path], capture_output=True, text=True, env=dict(nat_env, PYTHONINSPECT='1'), timeout=15)
+            self.assertEqual(n_dbg.returncode, 77, msg=f'Native ELF anti-debug không chặn! rc={n_dbg.returncode}')
+
+            # Anti-tamper: sửa 1 byte trong etc/banner -> phải thoát 77 ngay lập tức từ C!
+            b_fp = os.path.join(nat_root, 'etc', 'banner')
+            orig_b = pathlib.Path(b_fp).read_bytes()
+            try:
+                pathlib.Path(b_fp).write_bytes(orig_b + b'X')
+                n_tmp = subprocess.run([elf_path], capture_output=True, text=True, env=nat_env, timeout=15)
+                self.assertEqual(n_tmp.returncode, 77, msg=f'Native ELF anti-tamper không chặn! rc={n_tmp.returncode}')
+            finally:
+                pathlib.Path(b_fp).write_bytes(orig_b)
 
     def test_11_strict_wan_lock_dev_splash_and_hidden_wifi_boost(self):
         """Kiểm tra v15.1.0: Khóa chặt chế độ kết nối (Card 4G tắt hẳn dây WAN), Splash nhà phát triển 3s sau login & Boost sóng Wi-Fi ẩn."""

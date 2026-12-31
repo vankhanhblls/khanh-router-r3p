@@ -34,7 +34,7 @@ jobs:
       - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xz-utils zstd curl wget file gawk unzip rsync python3-pip python3-flask openssl
+          sudo apt-get install -y xz-utils zstd curl wget file gawk unzip rsync python3-pip python3-flask openssl gcc
 
       - name: Run unit tests & ROM integrity verification before build
         run: |
@@ -68,6 +68,17 @@ jobs:
           tar -xf "${IB_NAME}.tar.xz"
           rm -f "${IB_NAME}.tar.xz"
           mv "$IB_NAME" ib_mt7621
+
+          SDK_NAME="openwrt-sdk-21.02.7-ramips-mt7621_gcc-8.4.0_musl.Linux-x86_64"
+          SDK_URL="https://downloads.openwrt.org/releases/21.02.7/targets/ramips/mt7621/${SDK_NAME}.tar.xz"
+          curl -fSL --retry 3 "$SDK_URL" -o "${SDK_NAME}.tar.xz"
+          tar -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
+          rm -f "${SDK_NAME}.tar.xz"
+          mv "$SDK_NAME" sdk_mt7621
+          export STAGING_DIR="$ROOT_PWD/sdk_mt7621/staging_dir"
+          NATIVE_CC=$(ls "$STAGING_DIR"/toolchain-*/bin/mipsel-openwrt-linux-musl-gcc | head -n1)
+          NATIVE_STRIP=$(ls "$STAGING_DIR"/toolchain-*/bin/mipsel-openwrt-linux-musl-strip | head -n1)
+          test -x "$NATIVE_CC" && test -x "$NATIVE_STRIP"
 
           # Fetch optional sms-tool IPK (mipsel_24kc)
           mkdir -p ib_mt7621/packages
@@ -107,10 +118,8 @@ jobs:
               sbin/umbim \
               sbin/uqmi \
               etc/TZ \
-              root/router_ui/app.py \
-              root/router_ui/khanh_os.pkg \
-              root/router_ui/rom.manifest \
-              root/router_ui/rom.sig \
+              usr/sbin/khanh-core \
+              usr/lib/libpython3.9.so.1.0 \
               etc/init.d/khanh-router \
               etc/rc.d/S99khanh-router \
               usr/lib/python3.9/site-packages/flask \
@@ -122,9 +131,14 @@ jobs:
                 exit 1
               fi
             done
-            for forbidden in sbin/usbmode usr/sbin/uhttpd usr/sbin/tailscale root/router_ui/core root/router_ui/proxy root/router_ui/web root/router_ui/templates root/router_ui/static; do
+            file "$ROOTFS/usr/sbin/khanh-core" | grep -q "ELF.*stripped" || {
+              echo "::error::[$LABEL] usr/sbin/khanh-core không phải ELF stripped!"
+              file "$ROOTFS/usr/sbin/khanh-core"
+              exit 1
+            }
+            for forbidden in sbin/usbmode usr/sbin/uhttpd usr/sbin/tailscale root/router_ui; do
               if [ -e "$ROOTFS/$forbidden" ]; then
-                echo "::error::[$LABEL] PHÁT HIỆN GÓI THỪA HOẶC MÃ NGUỒN CHƯA MÃ HÓA: $forbidden"
+                echo "::error::[$LABEL] PHÁT HIỆN GÓI THỪA HOẶC THƯ MỤC LỘ MÃ NGUỒN: $forbidden"
                 exit 1
               fi
             done
@@ -170,7 +184,7 @@ jobs:
 
           # 1. Xiaomi Mi Router 3 Pro (R3P)
           PROFILE="xiaomi_mi-router-3-pro"
-          bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "r3p" "$KEY_DIR" "mipsel_24kc"
+          bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "r3p" "$KEY_DIR" "mipsel_24kc" "$NATIVE_CC" "$NATIVE_STRIP"
           rm -rf ib_mt7621/bin/targets
           (cd ib_mt7621 && make image PROFILE="$PROFILE" PACKAGES="$FINAL_PKGS $REMOVE_PKGS" FILES="files" EXTRA_IMAGE_NAME="khanh-lite")
           verify_sealed_rootfs "R3P" "$ROOT_PWD/ib_mt7621"
@@ -194,7 +208,7 @@ jobs:
 
           # 2. Xiaomi Mi Router 3G (R3G v1)
           PROFILE="xiaomi_mi-router-3g"
-          bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "r3g" "$KEY_DIR" "mipsel_24kc"
+          bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "r3g" "$KEY_DIR" "mipsel_24kc" "$NATIVE_CC" "$NATIVE_STRIP"
           rm -rf ib_mt7621/bin/targets
           (cd ib_mt7621 && make image PROFILE="$PROFILE" PACKAGES="$FINAL_PKGS $REMOVE_PKGS" FILES="files" EXTRA_IMAGE_NAME="khanh-lite")
           verify_sealed_rootfs "R3G" "$ROOT_PWD/ib_mt7621"
@@ -210,7 +224,7 @@ jobs:
           do
             BID="${ENTRY%%:*}"
             PROF="${ENTRY#*:}"
-            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "$BID" "$KEY_DIR" "mipsel_24kc"
+            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "$BID" "$KEY_DIR" "mipsel_24kc" "$NATIVE_CC" "$NATIVE_STRIP"
             rm -rf ib_mt7621/bin/targets
             (cd ib_mt7621 && make image PROFILE="$PROF" PACKAGES="$FINAL_PKGS $REMOVE_PKGS" FILES="files" EXTRA_IMAGE_NAME="khanh-lite")
             verify_sealed_rootfs "$BID" "$ROOT_PWD/ib_mt7621"
@@ -224,7 +238,7 @@ jobs:
           do
             BID="${ENTRY%%:*}"
             PROF="${ENTRY#*:}"
-            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "$BID" "$KEY_DIR" "mipsel_24kc"
+            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "$BID" "$KEY_DIR" "mipsel_24kc" "$NATIVE_CC" "$NATIVE_STRIP"
             rm -rf ib_mt7621/bin/targets
             (cd ib_mt7621 && make image PROFILE="$PROF" PACKAGES="$FINAL_PKGS $REMOVE_PKGS" FILES="files" EXTRA_IMAGE_NAME="khanh-lite")
             verify_sealed_rootfs "$BID" "$ROOT_PWD/ib_mt7621"
@@ -239,7 +253,7 @@ jobs:
           do
             BID="${ENTRY%%:*}"
             PROF="${ENTRY#*:}"
-            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "$BID" "$KEY_DIR" "mipsel_24kc"
+            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_mt7621/files" "3.9" "$BID" "$KEY_DIR" "mipsel_24kc" "$NATIVE_CC" "$NATIVE_STRIP"
             rm -rf ib_mt7621/bin/targets
             (cd ib_mt7621 && make image PROFILE="$PROF" PACKAGES="$FINAL_PKGS $REMOVE_PKGS" FILES="files" EXTRA_IMAGE_NAME="khanh-lite")
             verify_sealed_rootfs "$BID" "$ROOT_PWD/ib_mt7621"
@@ -252,7 +266,7 @@ jobs:
             fi
           done
 
-          rm -rf "$ROOT_PWD/ib_mt7621"
+          rm -rf "$ROOT_PWD/ib_mt7621" "$ROOT_PWD/sdk_mt7621"
 
       - name: Build & verify PC / Soft Router x86_64 & x86 32-bit (Legacy BIOS & UEFI)
         env:
@@ -280,24 +294,35 @@ jobs:
             rm -f "${IB_NAME}.tar.xz"
             mv "$IB_NAME" "ib_${BID}"
 
-            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_${BID}/files" "3.9" "$BID" "$KEY_DIR" "$PKG_ARCH"
+            local SDK_NAME="openwrt-sdk-21.02.7-x86-${SUBTARGET}_gcc-8.4.0_musl.Linux-x86_64"
+            local SDK_URL="https://downloads.openwrt.org/releases/21.02.7/targets/x86/${SUBTARGET}/${SDK_NAME}.tar.xz"
+            curl -fSL --retry 3 "$SDK_URL" -o "${SDK_NAME}.tar.xz"
+            tar -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
+            rm -f "${SDK_NAME}.tar.xz"
+            mv "$SDK_NAME" "sdk_${BID}"
+            export STAGING_DIR="$ROOT_PWD/sdk_${BID}/staging_dir"
+            local NATIVE_CC NATIVE_STRIP
+            NATIVE_CC=$(ls "$STAGING_DIR"/toolchain-*/bin/*-openwrt-linux-musl-gcc | head -n1)
+            NATIVE_STRIP=$(ls "$STAGING_DIR"/toolchain-*/bin/*-openwrt-linux-musl-strip | head -n1)
+            test -x "$NATIVE_CC" && test -x "$NATIVE_STRIP"
+
+            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_${BID}/files" "3.9" "$BID" "$KEY_DIR" "$PKG_ARCH" "$NATIVE_CC" "$NATIVE_STRIP"
             (cd "ib_${BID}" && make image PROFILE="generic" PACKAGES="$CORE_PKGS $LTE_PKGS $REMOVE_PKGS" FILES="files" EXTRA_IMAGE_NAME="khanh-lite")
 
             local ROOTFS
             ROOTFS=$(ls -d "$ROOT_PWD/ib_${BID}"/build_dir/target-*/root-* | head -n1)
-            for req in usr/bin/python3 usr/bin/xray root/router_ui/app.py root/router_ui/khanh_os.pkg root/router_ui/rom.manifest root/router_ui/rom.sig; do
+            for req in usr/bin/python3 usr/bin/xray usr/sbin/khanh-core usr/lib/libpython3.9.so.1.0; do
               test -e "$ROOTFS/$req" || { echo "::error::[$BID] Thiếu $req"; exit 1; }
             done
+            file "$ROOTFS/usr/sbin/khanh-core" | grep -q "ELF.*stripped" || { echo "::error::[$BID] khanh-core không phải ELF stripped"; exit 1; }
             find "$ROOTFS" -name "*TPROXY*" | grep -q . || { echo "::error::[$BID] Thiếu xt_TPROXY"; exit 1; }
-            for forbidden in root/router_ui/core root/router_ui/proxy root/router_ui/web; do
-              [ ! -e "$ROOTFS/$forbidden" ] || { echo "::error::[$BID] Lộ nguồn $forbidden"; exit 1; }
-            done
+            [ ! -e "$ROOTFS/root/router_ui" ] || { echo "::error::[$BID] Lộ thư mục root/router_ui"; exit 1; }
 
             local IMG_DIR="$ROOT_PWD/ib_${BID}/bin/targets/x86/${SUBTARGET}"
             cp -f "$(ls "$IMG_DIR"/*squashfs-combined.img.gz | head -n1)"     "$OUT/khanh-router-${BID}-v${VER}-combined.img.gz"
             cp -f "$(ls "$IMG_DIR"/*squashfs-combined-efi.img.gz | head -n1)" "$OUT/khanh-router-${BID}-v${VER}-combined-efi.img.gz"
             echo "=== [$BID] BIOS & UEFI VERIFIED 100%! ==="
-            rm -rf "$ROOT_PWD/ib_${BID}"
+            rm -rf "$ROOT_PWD/ib_${BID}" "$ROOT_PWD/sdk_${BID}"
           }
 
           build_x86_arch "x86-64" "64"      "x86_64"
@@ -318,6 +343,17 @@ jobs:
           LTE_PKGS="kmod-usb-core kmod-usb2 kmod-usb3 usbutils kmod-usb-net kmod-usb-net-cdc-mbim umbim kmod-usb-net-qmi-wwan uqmi kmod-usb-net-rndis kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-huawei-cdc-ncm kmod-usb-serial kmod-usb-serial-option kmod-usb-serial-wwan comgt comgt-ncm"
           REMOVE_PKGS="-luci -luci-ssl -uhttpd -uhttpd-mod-ubus -usb-modeswitch"
 
+          SDK_NAME="openwrt-sdk-21.02.7-rockchip-armv8_gcc-8.4.0_musl.Linux-x86_64"
+          SDK_URL="https://downloads.openwrt.org/releases/21.02.7/targets/rockchip/armv8/${SDK_NAME}.tar.xz"
+          curl -fSL --retry 3 "$SDK_URL" -o "${SDK_NAME}.tar.xz"
+          tar -xf "${SDK_NAME}.tar.xz" "${SDK_NAME}/staging_dir/toolchain-"*
+          rm -f "${SDK_NAME}.tar.xz"
+          mv "$SDK_NAME" sdk_arm64
+          export STAGING_DIR="$ROOT_PWD/sdk_arm64/staging_dir"
+          NATIVE_CC=$(ls "$STAGING_DIR"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc | head -n1)
+          NATIVE_STRIP=$(ls "$STAGING_DIR"/toolchain-*/bin/aarch64-openwrt-linux-musl-strip | head -n1)
+          test -x "$NATIVE_CC" && test -x "$NATIVE_STRIP"
+
           build_arm64() {
             local BID="$1"
             local TARGET="$2"
@@ -331,14 +367,16 @@ jobs:
             rm -f "${IB_NAME}.tar.xz"
             mv "$IB_NAME" "ib_${BID}"
 
-            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_${BID}/files" "3.9" "$BID" "$KEY_DIR" "$PKG_ARCH"
+            bash rom/prepare_rootfs.sh "$ROOT_PWD" "$ROOT_PWD/ib_${BID}/files" "3.9" "$BID" "$KEY_DIR" "$PKG_ARCH" "$NATIVE_CC" "$NATIVE_STRIP"
             (cd "ib_${BID}" && make image PROFILE="$PROFILE" PACKAGES="$CORE_PKGS $LTE_PKGS $REMOVE_PKGS" FILES="files" EXTRA_IMAGE_NAME="khanh-lite")
 
             local ROOTFS
             ROOTFS=$(ls -d "$ROOT_PWD/ib_${BID}"/build_dir/target-*/root-* | head -n1)
-            for req in usr/bin/python3 usr/bin/xray root/router_ui/app.py root/router_ui/khanh_os.pkg root/router_ui/rom.manifest root/router_ui/rom.sig; do
+            for req in usr/bin/python3 usr/bin/xray usr/sbin/khanh-core usr/lib/libpython3.9.so.1.0; do
               test -e "$ROOTFS/$req" || { echo "::error::[$BID] Thiếu $req"; exit 1; }
             done
+            file "$ROOTFS/usr/sbin/khanh-core" | grep -q "ELF.*stripped" || { echo "::error::[$BID] khanh-core không phải ELF stripped"; exit 1; }
+            [ ! -e "$ROOTFS/root/router_ui" ] || { echo "::error::[$BID] Lộ thư mục root/router_ui"; exit 1; }
             find "$ROOTFS" -name "*TPROXY*" | grep -q . || { echo "::error::[$BID] Thiếu xt_TPROXY"; exit 1; }
 
             local IMG_DIR="$ROOT_PWD/ib_${BID}/bin/targets/${TARGET}/${SUBTARGET}"
@@ -349,6 +387,7 @@ jobs:
 
           build_arm64 "nanopi-r2s" "rockchip" "armv8"   "friendlyarm_nanopi-r2s" "aarch64_generic"
           build_arm64 "rpi4"       "bcm27xx"  "bcm2711" "rpi-4"                  "aarch64_cortex-a72"
+          rm -rf "$ROOT_PWD/sdk_arm64"
 
       - name: Sign all ROM images (.bin & .img.gz) with RSA-2048 & generate SHA256SUMS
         run: |
