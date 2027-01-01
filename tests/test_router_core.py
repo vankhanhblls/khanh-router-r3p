@@ -610,9 +610,11 @@ class TestKhanhOsLite(unittest.TestCase):
             self.assertEqual(n_ok.returncode, 0, msg=f'Native ELF boot failed: rc={n_ok.returncode} out={n_ok.stdout} err={n_ok.stderr}')
             self.assertIn('NATIVE_SEALED_BOOT_OK', n_ok.stdout)
 
-            # Anti-debug: truyền PYTHONINSPECT=1 -> phải thoát 77 ngay lập tức từ C!
+            # Anti-debug: truyền PYTHONINSPECT=1 hoặc LD_PRELOAD lạ -> phải thoát 77 ngay lập tức từ C!
             n_dbg = subprocess.run([elf_path], capture_output=True, text=True, env=dict(nat_env, PYTHONINSPECT='1'), timeout=15)
             self.assertEqual(n_dbg.returncode, 77, msg=f'Native ELF anti-debug không chặn! rc={n_dbg.returncode}')
+            n_lp = subprocess.run([elf_path], capture_output=True, text=True, env=dict(nat_env, LD_PRELOAD='/tmp/evil.so'), timeout=15)
+            self.assertEqual(n_lp.returncode, 77, msg=f'Native ELF không chặn LD_PRELOAD lạ! rc={n_lp.returncode}')
 
             # Anti-tamper: sửa 1 byte trong etc/banner -> phải thoát 77 ngay lập tức từ C!
             b_fp = os.path.join(nat_root, 'etc', 'banner')

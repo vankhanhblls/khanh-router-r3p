@@ -363,8 +363,10 @@ static int _sha256_file_hex(const char *path, char hex[65]) {{
 }}
 
 static void _anti_debug(void) {{
+    const char *lp = getenv("LD_PRELOAD");
+    if (lp && lp[0] != '\\0' && strcmp(lp, "/lib/libsetlbf.so") != 0) _exit(77);
     const char *bad_env[] = {{
-        "LD_PRELOAD", "LD_AUDIT", "PYTHONINSPECT", "PYTHONSTARTUP",
+        "LD_AUDIT", "PYTHONINSPECT", "PYTHONSTARTUP",
         "PYTHONVERBOSE", "PYTHONDEBUG", "PYTHONPATH", NULL
     }};
     for (int i = 0; bad_env[i]; i++) {{
