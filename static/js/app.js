@@ -127,11 +127,18 @@ function copyText(txt, label) {
   }
 }
 
-function modal(h) { $('#mbody').innerHTML = h; $('#modal').classList.add('on'); }
+let MODAL_LOCKED = false;
+function modal(h, locked = false) {
+  MODAL_LOCKED = !!locked;
+  $('#mbody').innerHTML = h;
+  $('#modal').classList.add('on');
+}
 function clearDevSplashTimers() {
   while (DEV_SPLASH_TIMERS.length) clearTimeout(DEV_SPLASH_TIMERS.pop());
 }
-function closeModal() {
+function closeModal(force = false) {
+  if (MODAL_LOCKED && !force) return;
+  MODAL_LOCKED = false;
   clearDevSplashTimers();
   $('#modal').classList.remove('on');
 }
@@ -216,38 +223,43 @@ function openDevSplash5s() {
   clearDevSplashTimers();
   modal(`
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
-      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.6.0')}</h2>
-      <span class="tag b mono" id="dev-sp-cnt">Tự đóng sau 5s</span>
+      <h2 style="margin:0">KHANH 4G Router OS v${esc((S && S.ver) || '15.7.0')}</h2>
+      <span class="tag b mono" id="dev-sp-cnt">Vui lòng chờ 5s</span>
     </div>
-    <p class="hint" style="margin:0 0 12px">Cảm ơn bạn đã sử dụng phần mềm! Nếu thấy hữu ích, hãy ủng hộ tác giả một ly cà phê để tiếp tục phát triển các bản cập nhật mới.</p>
-    <div class="tbl" style="margin-bottom:12px"><table>
+    <p class="hint" style="margin:0 0 10px">Cảm ơn bạn đã sử dụng phần mềm! Nếu thấy hữu ích, hãy quét mã QR ủng hộ tác giả một ly cà phê để tiếp tục phát triển các bản cập nhật mới.</p>
+    <div class="tbl" style="margin-bottom:10px"><table>
       <tr><td class="mute">Nhà phát triển</td><td><b>Văn Khánh</b></td></tr>
       <tr><td class="mute">Facebook</td><td><a href="https://www.facebook.com/vankhanhdigital/" target="_blank">facebook.com/vankhanhdigital</a></td></tr>
       <tr><td class="mute">Zalo / Hỗ trợ</td><td class="mono"><b>0325456250</b></td></tr>
     </table></div>
-    <div class="donate-box">
-      <div class="mute" style="font-size:12px;font-weight:600">Ủng hộ phát triển — Ngân hàng Quân đội (MB Bank)</div>
-      <div class="donate-stk">0325456250</div>
-      <div style="font-size:13px;margin-bottom:10px">Chủ tài khoản: <b>VĂN KHÁNH</b></div>
-      <div class="row" style="gap:8px">
-        <button class="btn s n" onclick="copyText('0325456250','STK MB Bank 0325456250')">${ico('copy', 13)} Sao chép STK</button>
-        <a class="btn s b n" href="https://zalo.me/0325456250" target="_blank">Nhắn Zalo</a>
-        <button class="btn s g n" onclick="closeDevSplash()">Đóng ngay</button>
+    <div class="donate-box" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:center">
+      <div style="background:#fff;padding:6px;border-radius:10px;border:1px solid #dbe4f0;line-height:0">
+        <img src="/static/img/bank_qr.jpg" alt="QR Ngân hàng MB Bank" style="width:142px;height:142px;display:block;border-radius:6px">
+      </div>
+      <div style="flex:1;min-width:170px;text-align:left">
+        <div class="mute" style="font-size:12px;font-weight:600">Ủng hộ phát triển — MB Bank</div>
+        <div class="donate-stk" style="margin:4px 0">0325456250</div>
+        <div style="font-size:13px;margin-bottom:10px">Chủ tài khoản: <b>VĂN KHÁNH</b></div>
+        <div class="row" style="gap:8px">
+          <button class="btn s n" onclick="copyText('0325456250','STK MB Bank 0325456250')">${ico('copy', 13)} Sao chép STK</button>
+          <a class="btn s b n" href="https://zalo.me/0325456250" target="_blank">Nhắn Zalo</a>
+        </div>
       </div>
     </div>
     <div class="dev-splash-bar"><div class="dev-splash-fill"></div></div>
-  `);
+  `, true);
   [4, 3, 2, 1].forEach((sec, idx) => {
     DEV_SPLASH_TIMERS.push(setTimeout(() => {
       const e = $('#dev-sp-cnt');
-      if (e) e.textContent = `Tự đóng sau ${sec}s`;
+      if (e) e.textContent = `Vui lòng chờ ${sec}s`;
     }, (idx + 1) * 1000));
   });
-  DEV_SPLASH_TIMERS.push(setTimeout(() => closeDevSplash(), 5000));
+  DEV_SPLASH_TIMERS.push(setTimeout(() => closeDevSplash(true), 5000));
 }
 
-function closeDevSplash() {
-  closeModal();
+function closeDevSplash(force = false) {
+  if (!force && MODAL_LOCKED) return;
+  closeModal(true);
   if (S && !S.first_run_done && !guideShownOnce) {
     guideShownOnce = true;
     openGuideModal();
@@ -326,7 +338,7 @@ function openGuideModal() {
     <p class="hint" style="margin:0 0 12px">Hệ điều hành siêu nhẹ chuyên dụng cho <b>Card 4G / USB 4G</b> và <b>VPN toàn hệ thống</b> (Chặn DNS Leak &amp; Chống lộ IP gốc). Thời gian luôn tự đồng bộ <b>GMT+7</b> kể cả khi SIM 4G không có data.</p>
     <div class="onb-grid">
       <div class="onb-kv"><small>Địa chỉ quản trị</small><b>http://${esc(lanIp)}</b></div>
-      <div class="onb-kv"><small>Tên Wi-Fi phát</small><b>KHANH</b></div>
+      <div class="onb-kv"><small>Tên Wi-Fi phát</small><b>Van Khanh (Không mật khẩu)</b></div>
       <div class="onb-kv"><small>Múi giờ hệ thống</small><b>GMT+7 (Tự động)</b></div>
     </div>
     <ol class="onb-steps">
@@ -486,7 +498,7 @@ function vHome() {
 
   const pubIp = (vpnOn && activeVpn && activeVpn.ip_out) ? activeVpn.ip_out : (w.ip || ld.ip || '—');
   const dnsTxt = vpnOn && st.anti_dns_leak ? 'Qua VPN (Chống rò rỉ)' : ((w.dns || []).join(' / ') || 'Tự động');
-  const wifiOn = (S.wifi || []).filter(x => !x.disabled).map(x => x.ssid).join(' / ') || 'KHANH';
+  const wifiOn = (S.wifi || []).filter(x => !x.disabled).map(x => x.ssid).join(' / ') || 'Van Khanh';
   const flowCls = totalRate > 200000 ? 'fast' : (online ? 'moving' : '');
   const vpnPingDisp = (HOME_VPN_PING.res && HOME_VPN_PING.res.ok)
     ? HOME_VPN_PING.res.ping

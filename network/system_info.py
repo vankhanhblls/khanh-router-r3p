@@ -480,6 +480,36 @@ def act_block(d):
     return good("Đã chặn thiết bị" if mac in b else "Đã bỏ chặn thiết bị")
 
 
+def get_hw_nat_state():
+    """Đọc trạng thái Tăng tốc phần cứng NAT (Software & Hardware Flow Offloading) từ UCI firewall."""
+    sw = (uci('get', 'firewall.@defaults[0].flow_offloading') or '').strip()
+    hw = (uci('get', 'firewall.@defaults[0].flow_offloading_hw') or '').strip()
+    return {
+        "enabled": (sw == '1' or hw == '1'),
+        "sw": sw == '1',
+        "hw": hw == '1',
+    }
+
+
+def act_hw_nat(d):
+    """Bật / tắt Tăng tốc phần cứng NAT (Hardware Flow Offloading) để tăng tốc độ truyền tải Internet."""
+    from proxy.engine import reapply_later
+
+    en = bool(d.get('enabled'))
+    val = '1' if en else '0'
+    uci('set', f'firewall.@defaults[0].flow_offloading={val}')
+    uci('set', f'firewall.@defaults[0].flow_offloading_hw={val}')
+    uci('commit', 'firewall')
+    later('/etc/init.d/firewall reload', 0.5)
+    reapply_later(3)
+    msg = (
+        "Đã BẬT Tăng tốc phần cứng NAT (Flow Offloading)"
+        if en else
+        "Đã TẮT Tăng tốc phần cứng NAT"
+    )
+    return {"ok": True, "msg": msg, "hw_nat": get_hw_nat_state()}
+
+
 def _probe_public_ipv4(proxy_args=None):
     """Lấy địa chỉ IPv4 công khai thực tế (kèm quốc gia, nhà mạng ISP & độ trễ ms) bằng curl."""
     import shutil

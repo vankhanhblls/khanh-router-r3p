@@ -2,19 +2,18 @@ import os
 import re
 import threading
 
-VERSION = '15.6.0'
+VERSION = '15.7.0'
 CHANGELOG = (
-    "15.6.0: Hợp nhất 100% khối Test VPN giữa Trang chủ & Tab VPN (tái sử dụng cổng HTTP cục bộ "
-    "của đường hầm VPN đang chạy), fix lỗi thêm/cập nhật Link Sub khi đang kết nối VPN (ưu tiên đi "
-    "qua đường hầm VPN đang sống + tự vượt chứng chỉ CA cũ & captive portal), và nâng cấp tab Kiểm tra Ping "
-    "trực quan với biểu đồ cột độ trễ từng gói tin (TCP qua VPN/WAN + ICMP) & kiểm tra IPv4 thực tế."
+    "15.7.0: Thêm nút bật/tắt Tăng tốc phần cứng NAT (Hardware NAT Offloading) trong Hệ thống để "
+    "tăng tối đa tốc độ Internet, bổ sung mã QR ngân hàng & khóa đếm ngược 5 giây trên popup thông tin "
+    "tác giả, và cập nhật Wi-Fi mặc định thành Van Khanh (không mật khẩu)."
 )
 
 DEFAULT_USER = 'admin'
 DEFAULT_PASS = 'admin'
 DEFAULT_LAN_IP = '192.168.5.1'
-DEFAULT_WIFI_SSID = 'KHANH'
-DEFAULT_WIFI_PASS = '12345678'
+DEFAULT_WIFI_SSID = 'Van Khanh'
+DEFAULT_WIFI_PASS = ''
 TZ_VN = 'ICT-7'
 ZONENAME_VN = 'Asia/Ho_Chi_Minh'
 

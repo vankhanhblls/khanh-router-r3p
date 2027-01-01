@@ -389,8 +389,20 @@ function renderOtaStatusHTML(ota) {
 function vSys() {
   const tm = S.time || {};
   const ota = S.ota || {};
+  const hwNat = S.hw_nat || {};
+  const hwNatOn = !!hwNat.enabled;
   const isAuto = !!ota.auto_update;
   return `
+  <div class="card">
+    <h2><span class="ch-ic">${ico('zap', 18)} Tăng tốc phần cứng NAT (Hardware NAT Offloading)</span>
+      <span class="tag ${hwNatOn ? 'g' : 'a'}">${hwNatOn ? 'Đang bật' : 'Đang tắt'}</span>
+    </h2>
+    <p class="hint" style="margin:0 0 12px">Giảm tải CPU và tăng tối đa tốc độ truyền tải Internet WAN / 4G bằng tăng tốc phần cứng NAT. <i>(Lưu ý: nếu đang bật VPN toàn hệ thống mà cần toàn bộ lưu lượng đi qua TPROXY, bạn có thể tắt mục này bất cứ lúc nào.)</i></p>
+    <div class="row">
+      <button class="btn ${hwNatOn ? 'a' : 'ok'} n" onclick="toggleHwNat(${hwNatOn ? 'false' : 'true'})">${hwNatOn ? 'Tắt Tăng tốc phần cứng NAT' : 'Bật Tăng tốc phần cứng NAT'}</button>
+    </div>
+  </div>
+
   <div class="card">
     <h2><span class="ch-ic">${ico('dl', 18)} Cập nhật hệ thống từ máy chủ</span>
       <span class="tag ${ota.has_update ? 'g' : 'b'}">${ota.has_update ? 'Có bản cập nhật mới' : ('v' + esc(S.ver || ''))}</span>
@@ -455,6 +467,14 @@ function vSys() {
       <button class="btn b n" onclick="openGuideModal()">Xem lại Hướng dẫn nhanh</button>
     </div>
   </div>`;
+}
+
+async function toggleHwNat(en) {
+  const r = await go('hw_nat', { enabled: !!en }, { reload: false, loadingText: en ? 'Đang bật NAT phần cứng…' : 'Đang tắt NAT phần cứng…' });
+  if (r && r.ok) {
+    S.hw_nat = r.hw_nat || { enabled: !!en, sw: !!en, hw: !!en };
+    if (page === 'sys') render();
+  }
 }
 
 async function otaCheck() {
@@ -743,12 +763,17 @@ function vAbout() {
 
     <div class="card">
       <h2>Ủng hộ phát triển (Donate)</h2>
-      <p class="hint" style="margin:0 0 12px">Nếu phần mềm hữu ích, bạn có thể ủng hộ một ly cà phê để tác giả tiếp tục duy trì và tối ưu các bản cập nhật mới.</p>
-      <div class="donate-box">
-        <div class="mute" style="font-size:12.5px;font-weight:600">Ngân hàng Quân đội — MB Bank</div>
-        <div class="donate-stk">0325456250</div>
-        <div style="font-size:13px;margin-bottom:12px">Chủ tài khoản: <b>VĂN KHÁNH</b></div>
-        <button class="btn s n" onclick="copyText('0325456250','STK MB Bank 0325456250')">${ico('copy', 13)} Sao chép số tài khoản</button>
+      <p class="hint" style="margin:0 0 12px">Nếu phần mềm hữu ích, bạn có thể quét mã QR ủng hộ một ly cà phê để tác giả tiếp tục duy trì và tối ưu các bản cập nhật mới.</p>
+      <div class="donate-box" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:center">
+        <div style="background:#fff;padding:6px;border-radius:10px;border:1px solid #dbe4f0;line-height:0">
+          <img src="/static/img/bank_qr.jpg" alt="QR Ngân hàng MB Bank" style="width:146px;height:146px;display:block;border-radius:6px">
+        </div>
+        <div style="flex:1;min-width:170px;text-align:left">
+          <div class="mute" style="font-size:12.5px;font-weight:600">Ngân hàng Quân đội — MB Bank</div>
+          <div class="donate-stk" style="margin:4px 0">0325456250</div>
+          <div style="font-size:13px;margin-bottom:12px">Chủ tài khoản: <b>VĂN KHÁNH</b></div>
+          <button class="btn s n" onclick="copyText('0325456250','STK MB Bank 0325456250')">${ico('copy', 13)} Sao chép số tài khoản</button>
+        </div>
       </div>
     </div>
   </div>
@@ -757,7 +782,7 @@ function vAbout() {
     <h2>Thông số kết nối cơ bản</h2>
     <div class="onb-grid" style="margin:0">
       <div class="onb-kv"><small>Địa chỉ quản trị</small><b>http://${esc((S.lan && S.lan.ip) || '192.168.5.1')}</b></div>
-      <div class="onb-kv"><small>Tên Wi-Fi mặc định</small><b>KHANH / KHANH_5G</b></div>
+      <div class="onb-kv"><small>Tên Wi-Fi mặc định</small><b>Van Khanh / Van Khanh 5G (Không mật khẩu)</b></div>
       <div class="onb-kv"><small>Múi giờ hệ thống</small><b>GMT+7 (Tự động)</b></div>
     </div>
   </div>`;

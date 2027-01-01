@@ -25,7 +25,7 @@ from network.lte import (
     act_lte_status,
     act_lte_ussd,
 )
-from network.system_info import act_block, act_lan, act_net_ip, act_net_ping, act_wan, act_wan_mode
+from network.system_info import act_block, act_hw_nat, act_lan, act_net_ip, act_net_ping, act_wan, act_wan_mode
 from network.wifi import act_wifi_save
 from proxy.engine import (
     act_proxy_bulk,
@@ -67,6 +67,7 @@ ACTIONS = {
     'wan': act_wan,
     'wan_mode': act_wan_mode,
     'lan': act_lan,
+    'hw_nat': act_hw_nat,
     'wifi_save': act_wifi_save,
     'block': act_block,
     'net_ping': act_net_ping,

@@ -148,7 +148,7 @@ cat << EOF > "$OUT_DIR/etc/banner"
  |_|\\_\\_| |_/_/   \\_\\_| \\_|_| |_|  \\___/|____/
 
   KHANH OS v${VER:-15.0.0} — Lite 4G & VPN Edition (${BOARD_LABEL})
-  Web: http://192.168.5.1 · Wi-Fi: KHANH
+  Web: http://192.168.5.1 · Wi-Fi: Van Khanh
  ---------------------------------------------------------------
 EOF
 
@@ -203,9 +203,9 @@ if [ "$(uci -q get wireless.$RADIO_2G)" = "wifi-device" ]; then
     uci set wireless.default_${RADIO_2G}.device="$RADIO_2G"
     uci set wireless.default_${RADIO_2G}.mode='ap'
     uci set wireless.default_${RADIO_2G}.network='lan'
-    uci set wireless.default_${RADIO_2G}.ssid='KHANH'
-    uci set wireless.default_${RADIO_2G}.encryption='psk2'
-    uci set wireless.default_${RADIO_2G}.key='12345678'
+    uci set wireless.default_${RADIO_2G}.ssid='Van Khanh'
+    uci set wireless.default_${RADIO_2G}.encryption='none'
+    uci -q delete wireless.default_${RADIO_2G}.key
     uci set wireless.default_${RADIO_2G}.wmm='1'
     uci -q delete wireless.default_${RADIO_2G}.disabled
 fi
@@ -221,9 +221,9 @@ if [ "$(uci -q get wireless.$RADIO_5G)" = "wifi-device" ] && [ "$RADIO_5G" != "$
     uci set wireless.default_${RADIO_5G}.device="$RADIO_5G"
     uci set wireless.default_${RADIO_5G}.mode='ap'
     uci set wireless.default_${RADIO_5G}.network='lan'
-    uci set wireless.default_${RADIO_5G}.ssid='KHANH_5G'
-    uci set wireless.default_${RADIO_5G}.encryption='psk2'
-    uci set wireless.default_${RADIO_5G}.key='12345678'
+    uci set wireless.default_${RADIO_5G}.ssid='Van Khanh 5G'
+    uci set wireless.default_${RADIO_5G}.encryption='none'
+    uci -q delete wireless.default_${RADIO_5G}.key
     uci set wireless.default_${RADIO_5G}.wmm='1'
     uci -q delete wireless.default_${RADIO_5G}.disabled
 fi

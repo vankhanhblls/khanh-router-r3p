@@ -183,7 +183,8 @@ class TestKhanhOsLite(unittest.TestCase):
         # Kiểm tra cấu hình ROM mặc định
         prep = pathlib.Path(ROOT, 'rom', 'prepare_rootfs.sh').read_text(encoding='utf-8')
         self.assertIn("ipaddr='192.168.5.1'", prep)
-        self.assertIn("ssid='KHANH'", prep)
+        self.assertIn("ssid='Van Khanh'", prep)
+        self.assertIn("encryption='none'", prep)
         self.assertIn("timezone='ICT-7'", prep)
         self.assertIn("Asia/Ho_Chi_Minh", prep)
         self.assertIn("KHANH_DW5821E_PIN2_FIX", prep)
@@ -680,8 +681,9 @@ class TestKhanhOsLite(unittest.TestCase):
 
         # 2. Kiểm tra Splash thông tin nhà phát triển 5 giây sau login trong app.js
         app_js = pathlib.Path(ROOT, 'static', 'js', 'app.js').read_text(encoding='utf-8')
-        for tok in ('PENDING_DEV_SPLASH = true', 'openDevSplash5s', '5000', 'Tự đóng sau 5s', 'Văn Khánh', '0325456250', 'MB Bank'):
+        for tok in ('PENDING_DEV_SPLASH = true', 'openDevSplash5s', '5000', 'Vui lòng chờ 5s', 'Văn Khánh', '0325456250', 'MB Bank', '/static/img/bank_qr.jpg'):
             self.assertIn(tok, app_js)
+        self.assertNotIn('Đóng ngay', app_js)
 
         # 3. Kiểm tra nâng cấp ẩn phát sóng Wi-Fi công suất cao (country=BO, txpower=28, Beamforming, LDPC, STBC)
         wf_uci = []
@@ -1179,6 +1181,49 @@ class TestKhanhOsLite(unittest.TestCase):
         self.assertIn('checkRealIpv4', ui_vpn)
         self.assertIn('_pingBarsHtml', ui_vpn)
         self.assertIn("go('net_ip'", ui_vpn)
+
+    def test_17_hw_nat_qr_splash_and_open_wifi(self):
+        """Kiểm tra v15.7.0: Tăng tốc phần cứng NAT, popup tác giả 5s kèm QR không đóng sớm, Wi-Fi mở Van Khanh."""
+        import network.system_info as si
+        from core.config import DEFAULT_WIFI_PASS, DEFAULT_WIFI_SSID, VERSION
+        from web.actions import ACTIONS
+
+        self.assertEqual(VERSION, '15.7.0')
+        self.assertEqual(DEFAULT_WIFI_SSID, 'Van Khanh')
+        self.assertEqual(DEFAULT_WIFI_PASS, '')
+        self.assertIn('hw_nat', ACTIONS)
+
+        # 1. Kiểm tra bật / tắt Tăng tốc phần cứng NAT (UCI flow_offloading + flow_offloading_hw)
+        uci_calls = []
+        later_calls = []
+        with patch.object(si, 'uci', side_effect=lambda *a: (uci_calls.append(a) or ('1' if a[0] == 'get' else ''))), \
+             patch.object(si, 'later', side_effect=lambda c, d=1: later_calls.append(c)), \
+             patch('proxy.engine.reapply_later'):
+            r_on = si.act_hw_nat({'enabled': True})
+            self.assertTrue(r_on['ok'])
+            self.assertIn(('set', 'firewall.@defaults[0].flow_offloading=1'), uci_calls)
+            self.assertIn(('set', 'firewall.@defaults[0].flow_offloading_hw=1'), uci_calls)
+            self.assertIn(('commit', 'firewall'), uci_calls)
+            self.assertTrue(any('firewall reload' in c for c in later_calls))
+
+            uci_calls.clear()
+            r_off = si.act_hw_nat({'enabled': False})
+            self.assertTrue(r_off['ok'])
+            self.assertIn(('set', 'firewall.@defaults[0].flow_offloading=0'), uci_calls)
+            self.assertIn(('set', 'firewall.@defaults[0].flow_offloading_hw=0'), uci_calls)
+
+        # 2. Kiểm tra ảnh QR ngân hàng tồn tại trong static/img/bank_qr.jpg & popup 5s bị khóa
+        qr_path = pathlib.Path(ROOT, 'static', 'img', 'bank_qr.jpg')
+        self.assertTrue(qr_path.is_file() and qr_path.stat().st_size > 5000)
+        app_js = pathlib.Path(ROOT, 'static', 'js', 'app.js').read_text(encoding='utf-8')
+        self.assertIn('MODAL_LOCKED', app_js)
+        self.assertIn('/static/img/bank_qr.jpg', app_js)
+        self.assertNotIn('Đóng ngay', app_js)
+        vpn_js = pathlib.Path(ROOT, 'static', 'js', 'views_vpn_net.js').read_text(encoding='utf-8')
+        self.assertIn('toggleHwNat', vpn_js)
+        self.assertIn('Tăng tốc phần cứng NAT', vpn_js)
+        self.assertIn('/static/img/bank_qr.jpg', vpn_js)
+        self.assertIn('Van Khanh', vpn_js)
 
 
 if __name__ == '__main__':
