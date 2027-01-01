@@ -21,6 +21,7 @@ import ast
 import base64
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -30,6 +31,7 @@ import struct
 import subprocess
 import sys
 import time
+import tokenize
 import zlib
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -203,28 +205,38 @@ def _rsa_sign_sha256(key_info, message_bytes):
 
 
 def _strip_python_source(raw_bytes):
-    """Loại bỏ hoàn toàn comment & docstring khỏi mã nguồn Python bằng AST (tương thích 100% Python 3.9+)."""
+    """Loại bỏ comment & docstring bằng tokenize (giữ nguyên 100% cú pháp f-string Python 3.9,
+    tuyệt đối không dùng ast.unparse() của Python 3.12+ vốn sinh cú pháp PEP 701 gây SyntaxError trên Python 3.9).
+    """
     try:
         src = raw_bytes.decode('utf-8')
         tree = ast.parse(src)
+        doc_positions = set()
 
-        def _strip_body(body):
+        def _collect_docs(body):
             if (
                 body
                 and isinstance(body[0], ast.Expr)
                 and isinstance(body[0].value, ast.Constant)
                 and isinstance(body[0].value.value, str)
             ):
-                body.pop(0)
-                if not body:
-                    body.append(ast.Pass())
+                doc_positions.add((body[0].value.lineno, body[0].value.col_offset))
             for node in body:
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    _strip_body(node.body)
+                    _collect_docs(node.body)
 
-        _strip_body(tree.body)
-        ast.fix_missing_locations(tree)
-        out = ast.unparse(tree)
+        _collect_docs(tree.body)
+
+        out_tokens = []
+        for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+            if tok.type == tokenize.COMMENT:
+                continue
+            if tok.type == tokenize.STRING and tok.start in doc_positions:
+                out_tokens.append(tokenize.TokenInfo(tokenize.NUMBER, '0', tok.start, tok.end, tok.line))
+                continue
+            out_tokens.append(tok)
+
+        out = tokenize.untokenize(out_tokens)
         compile(out, '<_>', 'exec')
         return out.encode('utf-8')
     except Exception:

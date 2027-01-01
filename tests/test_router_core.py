@@ -477,6 +477,11 @@ class TestKhanhOsLite(unittest.TestCase):
             with open(fp, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(body)
 
+        # Đảm bảo _strip_python_source giữ nguyên f-string tương thích Python 3.9 (không sinh PEP 701 lồng nháy đơn)
+        stripped_app = seal_rom._strip_python_source(pathlib.Path(ROOT, 'app.py').read_bytes()).decode('utf-8')
+        self.assertIn('f"KHANH OS v{VERSION}', stripped_app)
+        self.assertNotIn('# Hạ nhẹ độ ưu tiên CPU', stripped_app)
+
         info = seal_rom.seal_rootfs(rootfs, 'r3g', '15.0.0', key_dir)
         self.assertGreater(info['pkg_size'], 5000)
 

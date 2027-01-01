@@ -94,6 +94,8 @@ def _launch(_g):
  _ar_z=_g.pop('_CA',None);_kr=_g.pop('_CK',None);_mb=_g.pop('_CM',None);_sb=_g.pop('_CS',None);_rp=_g.pop('_CR','/')
  if not (_ar_z and _kr and _mb and _sb):_x()
  _Y.argv=['/usr/sbin/khanh-core']
+ for _sp in ('/usr/lib/python3.9/site-packages','/usr/lib/python3.9'):
+  if _O.path.isdir(_sp) and _sp not in _Y.path:_Y.path.append(_sp)
  ar=_Z.decompress(_ar_z);del _ar_z
  if len(ar)<22 or ar[:4]!=b'\\x89K2\\x00':_x()
  miv=ar[4:16];ml=_S.unpack('>I',ar[16:20])[0];pos=20+ml
